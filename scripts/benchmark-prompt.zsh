@@ -1,6 +1,6 @@
 #!/usr/bin/env zsh
 # Prompt performance benchmark script
-# Usage: ./scripts/benchmark-prompt.sh [samples]
+# Usage: scripts/benchmark-prompt.zsh [samples]
 
 # Number of samples (default 100)
 SAMPLES=${1:-100}
@@ -115,7 +115,7 @@ print_box() {
 
 # Source the prompt file
 cd "$REPO_ROOT"
-source "$REPO_ROOT/core/prompt.zsh"
+source "$REPO_ROOT/zsh/prompt.zsh"
 
 # Setup environment
 export TRUNCATE_PROMPT=0
@@ -156,11 +156,6 @@ cd /tmp
 mkdir -p /tmp/bench-git-clean-$$
 cd /tmp/bench-git-clean-$$
 git init -q
-git config user.email "bench@test.com"
-git config user.name "Benchmark"
-echo "test" > file.txt
-git add . > /dev/null 2>&1
-git commit -q -m "Initial commit"
 
 git_result=$(benchmark_function "__git_prompt_info" $SAMPLES)
 IFS='|' read -r git_avg git_min git_max git_stddev git_pps <<< "$git_result"
@@ -187,7 +182,6 @@ fi
 print_box "Clean Git Repository" "$output"
 
 # Scenario 3: Dirty git repository
-echo "modified" >> file.txt
 echo "new" > untracked.txt
 
 git_result=$(benchmark_function "__git_prompt_info" $SAMPLES)

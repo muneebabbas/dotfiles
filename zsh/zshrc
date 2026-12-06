@@ -1,0 +1,34 @@
+# Entry point. ~/.zshrc links here, or the NixOS module sources it from the store.
+
+dotfiles_zsh_dir=${${(%):-%x}:A:h}
+
+source $dotfiles_zsh_dir/history.zsh
+source $dotfiles_zsh_dir/keybindings.zsh
+source $dotfiles_zsh_dir/completion.zsh
+source $dotfiles_zsh_dir/aliases.zsh
+source $dotfiles_zsh_dir/prompt.zsh
+source $dotfiles_zsh_dir/tools.zsh
+source $dotfiles_zsh_dir/plugins.zsh
+
+# A plugin already loaded by the system zshrc, such as NixOS programs.zsh.*, is not loaded twice.
+# fzf-tab without fzf breaks every ambiguous completion.
+for _dotfiles_name _dotfiles_rc _dotfiles_marker in $dotfiles_plugins; do
+  (( ${+functions[$_dotfiles_marker]} )) && continue
+  [[ $_dotfiles_name == fzf-tab ]] && (( ! ${+commands[fzf]} )) && continue
+  dotfiles_find_plugin $_dotfiles_name $_dotfiles_rc && source $REPLY
+done
+unset _dotfiles_name _dotfiles_marker
+
+if (( ${+functions[fzf-tab-complete]} && ${+commands[fzf]} )); then
+  zstyle ':completion:*' menu no
+  zstyle ':fzf-tab:complete:cd:*' fzf-preview 'ls --color $realpath'
+  zstyle ':fzf-tab:complete:__zoxide_z:*' fzf-preview 'ls --color $realpath'
+fi
+
+# The NixOS module adds files here. ~/.zshrc.local stays last so it can override everything.
+for _dotfiles_rc in $dotfiles_rc_files ~/.zshrc.local; do
+  [[ -r $_dotfiles_rc ]] && source $_dotfiles_rc
+done
+unset _dotfiles_rc
+
+true
