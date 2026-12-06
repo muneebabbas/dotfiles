@@ -21,6 +21,8 @@ main() {
   bare_repo=$(mktemp -d)
   trap 'rm -rf "$bare_repo"' EXIT
   git init -q --bare "$bare_repo"
+  # CI checks out a shallow clone.
+  git -C "$bare_repo" config receive.shallowUpdate true
   git -C "$root" push -q "$bare_repo" HEAD:refs/heads/test
 
   local args=(run --rm -v "$root:/src:ro" -v "$bare_repo:/repo:ro" -e "MODE=$mode" -e "TEST_USER=${TEST_USER:-tester}"
