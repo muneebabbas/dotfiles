@@ -245,7 +245,7 @@ sync_repo() {
   info "updating $DIR"
   local before
   before=$(git -C "$DIR" rev-parse HEAD)
-  run git -C "$DIR" fetch -q --tags origin
+  fetch_origin
   checkout_ref
   if [[ $DRY_RUN == 1 ]]; then
     summary "dotfiles: would update $DIR to $REF"
@@ -254,6 +254,19 @@ sync_repo() {
   else
     summary "dotfiles: updated $DIR to $REF"
   fi
+}
+
+fetch_origin() {
+  if [[ $DRY_RUN == 1 ]]; then
+    run git -C "$DIR" fetch -q --tags origin
+    return
+  fi
+  local err
+  err=$(git -C "$DIR" fetch --tags origin 2>&1) && return
+  if [[ $err == *"would clobber existing tag"* ]]; then
+    die "a tag moved upstream, and git keeps the local copy. Run 'git -C $DIR fetch --tags --force origin', then rerun."
+  fi
+  die "git fetch failed in $DIR: $err"
 }
 
 # Branches track origin and fast-forward. Tags and commits check out detached. A commit no branch or tag
@@ -315,13 +328,13 @@ install_plugins() {
   # shellcheck disable=SC2016
   missing=$(zsh -fc 'source "$1"; dotfiles_missing_plugins' zsh "$DIR/zsh/plugins.zsh")
 
-  local entry name url tag commit dest cloned=() skipped=""
+  local entry name url tag commit dest cloned=() updated=() skipped=""
   for entry in "${PLUGIN_SOURCES[@]}"; do
     read -r name url tag commit <<<"$entry"
     dest=$plugin_dir/$name
     # zshrc skips fzf-tab without fzf.
     if [[ $name == fzf-tab ]] && ! command -v fzf >/dev/null 2>&1; then
-      skipped=" (fzf-tab skipped: fzf is not installed)"
+      skipped="skipped fzf-tab because fzf is not installed"
       continue
     fi
     if [[ -d $dest/.git ]]; then
@@ -329,9 +342,11 @@ install_plugins() {
       info "updating $name to $tag"
       run git -C "$dest" fetch -q --depth 1 origin "refs/tags/$tag:refs/tags/$tag"
       run git -C "$dest" -c advice.detachedHead=false checkout -q "$commit"
+      updated+=("$name")
     elif grep -qx "$name" <<<"$missing"; then
       info "cloning $name $tag"
       run git -c advice.detachedHead=false clone -q --depth 1 --branch "$tag" "$url" "$dest"
+      cloned+=("$name")
     else
       continue
     fi
@@ -339,13 +354,16 @@ install_plugins() {
       rm -rf "$dest"
       die "$name $tag is not commit $commit. Removed the clone."
     fi
-    cloned+=("$name")
   done
-  if ((${#cloned[@]})); then
-    changed "plugins: cloned ${cloned[*]} to $plugin_dir$skipped" "plugins: would clone ${cloned[*]} to $plugin_dir$skipped"
-  else
-    summary "plugins: nothing to clone$skipped"
-  fi
+  local clone=cloned update=updated parts=() line part
+  if [[ $DRY_RUN == 1 ]]; then clone="would clone" update="would update"; fi
+  if ((${#cloned[@]})); then parts+=("$clone ${cloned[*]} to $plugin_dir"); fi
+  if ((${#updated[@]})); then parts+=("$update ${updated[*]} to their pinned tags"); fi
+  if ((${#parts[@]} == 0)); then parts+=("nothing to clone"); fi
+  if [[ -n $skipped ]]; then parts+=("$skipped"); fi
+  line="plugins: ${parts[0]}"
+  for part in "${parts[@]:1}"; do line+="; $part"; done
+  summary "$line"
 }
 
 link_zshrc() {

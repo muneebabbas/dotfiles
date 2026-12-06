@@ -1,0 +1,163 @@
+# The dotfiles command: status, update and help. See README.md, "Update".
+
+emulate -L zsh
+
+local dir=${dotfiles_zsh_dir:h}
+
+_dotfiles_help() {
+  print -r -- "Usage: dotfiles COMMAND
+
+Commands:
+  status                  Show the checkout, how far it is from upstream and whether it has local changes.
+  update [--no-packages]  Fetch, fast-forward, then rerun install.sh from the updated checkout.
+  help                    Show this help.
+
+update installs missing packages, which may ask for your sudo password. --no-packages skips them."
+}
+
+_dotfiles_nix() {
+  print -r -- "dotfiles: Nix manages these dotfiles, so this command changes nothing.
+To update, run 'nix flake update dotfiles' in the configuration that imports them, then rebuild."
+}
+
+# Prints how long ago the file changed, or "never" when it is missing.
+_dotfiles_age() {
+  zmodload -F zsh/stat b:zstat
+  local -a mtime
+  zstat -A mtime +mtime -- $1 2>/dev/null || {
+    print never
+    return
+  }
+  local -i age=$((EPOCHSECONDS - mtime[1]))
+  if ((age < 120)); then
+    print "$age seconds ago"
+  elif ((age < 7200)); then
+    print "$((age / 60)) minutes ago"
+  elif ((age < 172800)); then
+    print "$((age / 3600)) hours ago"
+  else
+    print "$((age / 86400)) days ago"
+  fi
+}
+
+# Sets ahead and behind from the last fetch. Fails without an upstream.
+_dotfiles_counts() {
+  local counts
+  counts=$(git -C $dir rev-list --left-right --count 'HEAD...@{upstream}' 2>/dev/null) || return
+  ahead=${counts%%[[:space:]]*} behind=${counts##*[[:space:]]}
+}
+
+# Sets changes to the number of changed tracked files.
+_dotfiles_changes() {
+  local -a lines=(${(f)"$(git -C $dir status --porcelain --untracked-files=no 2>/dev/null)"})
+  changes=$#lines
+}
+
+_dotfiles_status() {
+  local branch upstream ahead behind changes tag tree=clean
+  if ! branch=$(git -C $dir symbolic-ref -q --short HEAD); then
+    tag=$(git -C $dir describe --tags --exact-match HEAD 2>/dev/null)
+    branch="detached${tag:+ at tag $tag}"
+  fi
+  upstream=$(git -C $dir rev-parse --abbrev-ref '@{upstream}' 2>/dev/null)
+  _dotfiles_changes
+  ((changes == 1)) && tree="1 changed file"
+  ((changes > 1)) && tree="$changes changed files"
+
+  print -r -- "checkout: $dir"
+  print -r -- "commit:   $(git -C $dir log -1 --format='%h %s')"
+  print -r -- "branch:   $branch${upstream:+ (tracks $upstream)}"
+  if _dotfiles_counts; then
+    print -r -- "upstream: $behind behind, $ahead ahead (last fetch: $(_dotfiles_age $(git -C $dir rev-parse --absolute-git-dir)/FETCH_HEAD))"
+  else
+    print -r -- "upstream: none, so update cannot fast-forward"
+  fi
+  print -r -- "tree:     $tree"
+}
+
+_dotfiles_update() {
+  local packages=()
+  case $1 in
+    --no-packages) packages=(--no-packages) ;;
+    "") ;;
+    *)
+      _dotfiles_help >&2
+      return 2
+      ;;
+  esac
+
+  local branch ahead behind changes before
+  branch=$(git -C $dir symbolic-ref -q --short HEAD) || {
+    print -u2 -r -- "dotfiles: HEAD is detached, so there is nothing to follow. Rerun install.sh with --ref BRANCH to switch."
+    return 1
+  }
+  git -C $dir rev-parse -q --verify '@{upstream}' >/dev/null || {
+    print -u2 -r -- "dotfiles: branch $branch tracks no upstream. Run: git -C $dir branch -u origin/$branch"
+    return 1
+  }
+  git -C $dir fetch -q || {
+    print -u2 -r -- "dotfiles: git fetch failed"
+    return 1
+  }
+  _dotfiles_changes
+  if ((changes)); then
+    print -u2 -r -- "dotfiles: $dir has uncommitted changes. Commit or stash them, then rerun."
+    return 1
+  fi
+  _dotfiles_counts
+  if ((ahead && behind)); then
+    print -u2 -r -- "dotfiles: $branch has diverged from upstream ($ahead local, $behind upstream commits). Rebase or reset it, then rerun."
+    return 1
+  fi
+
+  before=$(git -C $dir rev-parse --short HEAD)
+  if ((behind)); then
+    git -C $dir merge -q --ff-only '@{upstream}' || return
+    print -r -- "dotfiles: fast-forwarded $before..$(git -C $dir rev-parse --short HEAD)"
+  elif ((ahead)); then
+    print -r -- "dotfiles: $branch is $ahead commit${${ahead:#1}:+s} ahead of upstream at $before, nothing to pull"
+  else
+    print -r -- "dotfiles: already up to date at $before"
+  fi
+  _dotfiles_record_check 0
+
+  # Run from the clone, install.sh leaves the checkout alone, repeats only its idempotent steps and ends by
+  # telling the user to run exec zsh.
+  $dir/install.sh --no-chsh $packages
+}
+
+# Clears the login reminder after an update.
+_dotfiles_record_check() {
+  local state=$dotfiles_update_state
+  [[ -n $state ]] && { print -r -- "$EPOCHSECONDS $1" >|$state.$$ && mv -f $state.$$ $state } 2>/dev/null
+  return 0
+}
+
+{
+  case $1 in
+    status | update)
+      if [[ $dotfiles_install == nix ]]; then
+        _dotfiles_nix
+        return 0
+      fi
+      if (( ! ${+commands[git]} )); then
+        print -u2 -r -- "dotfiles: git is not installed"
+        return 1
+      fi
+      if ! git -C $dir rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        print -u2 -r -- "dotfiles: $dir is not a git clone"
+        return 1
+      fi
+      zmodload zsh/datetime
+      _dotfiles_$1 "${@:2}"
+      ;;
+    help | -h | --help | "") _dotfiles_help ;;
+    *)
+      _dotfiles_help >&2
+      return 2
+      ;;
+  esac
+} always {
+  unfunction _dotfiles_help _dotfiles_nix _dotfiles_age _dotfiles_counts _dotfiles_changes _dotfiles_status \
+    _dotfiles_update _dotfiles_record_check
+}

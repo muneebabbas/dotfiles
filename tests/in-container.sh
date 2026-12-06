@@ -110,6 +110,18 @@ branch() {
   out=$(as_tester "$install_branch" 2>&1) || fail "updating a branch failed: $out"
   [ "$(as_tester "git -C $branch_dir rev-parse HEAD")" = "$tip" ] || fail "the rerun did not fast-forward to the branch tip"
   echo "$out" | grep -q "dotfiles: updated $branch_dir to main" || fail "the rerun did not report the update: $out"
+
+  # A first run with another branch creates a local branch that tracks it.
+  as_tester "$git branch other \$($git commit-tree 'main^{tree}' -p main -m other)"
+  tip=$(as_tester "git -C $repo rev-parse other")
+  # shellcheck disable=SC2016
+  out=$(as_tester 'cat ~/src/install.sh | bash -s -- --yes --no-packages --repo ~/repo.git --ref other --dir ~/.dotfiles-other' 2>&1) ||
+    fail "installing another branch failed: $out"
+  [ "$(as_tester "git -C $home/.dotfiles-other rev-parse HEAD")" = "$tip" ] || fail "--ref other did not check out its tip"
+  upstream=$(as_tester "git -C $home/.dotfiles-other rev-parse --abbrev-ref '@{u}'")
+  [ "$upstream" = origin/other ] || fail "--ref other tracks '$upstream', not origin/other"
+
+  as_tester "timeout 300 zsh ~/src/tests/update.zsh $branch_dir $repo"
 }
 
 # Root's --chsh changes the login shell with a terminal and without one.

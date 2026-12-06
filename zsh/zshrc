@@ -10,6 +10,8 @@ source $dotfiles_zsh_dir/prompt.zsh
 source $dotfiles_zsh_dir/tools.zsh
 source $dotfiles_zsh_dir/plugins.zsh
 
+autoload -Uz $dotfiles_zsh_dir/functions/dotfiles
+
 # A plugin already loaded by the system zshrc, such as NixOS programs.zsh.*, is not loaded twice.
 # fzf-tab without fzf breaks every ambiguous completion.
 for _dotfiles_name _dotfiles_rc _dotfiles_marker in $dotfiles_plugins; do
@@ -31,4 +33,8 @@ for _dotfiles_rc in $dotfiles_rc_files ~/.zshrc.local; do
 done
 unset _dotfiles_rc
 
+# After ~/.zshrc.local, which may set DOTFILES_UPDATE_CHECK or DOTFILES_UPDATE_INTERVAL.
+source $dotfiles_zsh_dir/update-check.zsh
+
+# Without this, the first prompt shows a red ❯ when ~/.zshrc.local is missing.
 true

@@ -14,6 +14,7 @@ let
     name: user:
     pkgs.writeText "zshrc-${name}" (
       ''
+        dotfiles_install=nix
         dotfiles_plugin_dirs=(${lib.concatMapStringsSep " " (p: "${p}/share") cfg.pluginPackages})
       ''
       + lib.optionalString (user.extraConfig != "") ''
@@ -41,7 +42,10 @@ in
             extraConfig = lib.mkOption {
               type = lib.types.lines;
               default = "";
-              description = "Zsh code that runs after the dotfiles and before {file}`~/.zshrc.local`.";
+              description = ''
+                Zsh code that runs after the dotfiles and before {file}`~/.zshrc.local`. It is stored in the
+                world-readable Nix store, so it must hold no secrets.
+              '';
             };
             # mkRemovedOptionModule needs the top-level assertions option, which a submodule lacks.
             enable = lib.mkOption {
