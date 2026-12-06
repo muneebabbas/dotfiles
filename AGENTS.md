@@ -21,7 +21,7 @@ This repository is public. Commit no secrets, email addresses, host names or oth
 - The NixOS module loads plugins and fzf per account from store paths, never through the system-wide `programs.zsh` plugin or `programs.fzf` options. It links home files with `systemd.tmpfiles`.
 - The module's generated zshrc sets `dotfiles_install=nix`. Under it, the `dotfiles` command and the reminder change nothing.
 - `dotfiles update` reruns `install.sh` from the clone instead of repeating its steps.
-- Shell start never waits on the network. When no fetch is due, the reminder reads one file and runs no command.
+- Shell start never waits on the network. The reminder reads `.git/HEAD` and the state file. It runs `git rev-list` on each start while the clone is behind, and otherwise no command until a fetch is due.
 - Nix follows the infra conventions: no `with lib;`, typed options with descriptions, and comments only for constraints the code cannot show.
 
 ## Checks

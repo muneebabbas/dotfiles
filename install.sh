@@ -334,7 +334,7 @@ install_plugins() {
     dest=$plugin_dir/$name
     # zshrc skips fzf-tab without fzf.
     if [[ $name == fzf-tab ]] && ! command -v fzf >/dev/null 2>&1; then
-      skipped=" (fzf-tab skipped: fzf is not installed)"
+      skipped="skipped fzf-tab because fzf is not installed"
       continue
     fi
     if [[ -d $dest/.git ]]; then
@@ -355,17 +355,15 @@ install_plugins() {
       die "$name $tag is not commit $commit. Removed the clone."
     fi
   done
-  if ((${#cloned[@]})); then
-    changed "plugins: cloned ${cloned[*]} to $plugin_dir" "plugins: would clone ${cloned[*]} to $plugin_dir"
-  fi
-  if ((${#updated[@]})); then
-    changed "plugins: updated ${updated[*]} to their pinned tags" "plugins: would update ${updated[*]} to their pinned tags"
-  fi
-  if ((${#cloned[@]} + ${#updated[@]} == 0)); then
-    summary "plugins: nothing to clone$skipped"
-  elif [[ -n $skipped ]]; then
-    summary "plugins:$skipped"
-  fi
+  local clone=cloned update=updated parts=() line part
+  if [[ $DRY_RUN == 1 ]]; then clone="would clone" update="would update"; fi
+  if ((${#cloned[@]})); then parts+=("$clone ${cloned[*]} to $plugin_dir"); fi
+  if ((${#updated[@]})); then parts+=("$update ${updated[*]} to their pinned tags"); fi
+  if ((${#parts[@]} == 0)); then parts+=("nothing to clone"); fi
+  if [[ -n $skipped ]]; then parts+=("$skipped"); fi
+  line="plugins: ${parts[0]}"
+  for part in "${parts[@]:1}"; do line+="; $part"; done
+  summary "$line"
 }
 
 link_zshrc() {

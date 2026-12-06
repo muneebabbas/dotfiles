@@ -114,6 +114,8 @@ _dotfiles_update() {
   if ((behind)); then
     git -C $dir merge -q --ff-only '@{upstream}' || return
     print -r -- "dotfiles: fast-forwarded $before..$(git -C $dir rev-parse --short HEAD)"
+  elif ((ahead)); then
+    print -r -- "dotfiles: $branch is $ahead commit${${ahead:#1}:+s} ahead of upstream at $before, nothing to pull"
   else
     print -r -- "dotfiles: already up to date at $before"
   fi
@@ -126,7 +128,8 @@ _dotfiles_update() {
 
 # Clears the login reminder after an update.
 _dotfiles_record_check() {
-  [[ -n $dotfiles_update_state ]] && { print -r -- "$EPOCHSECONDS $1" >|$dotfiles_update_state } 2>/dev/null
+  local state=$dotfiles_update_state
+  [[ -n $state ]] && { print -r -- "$EPOCHSECONDS $1" >|$state.$$ && mv -f $state.$$ $state } 2>/dev/null
   return 0
 }
 
@@ -155,5 +158,6 @@ _dotfiles_record_check() {
       ;;
   esac
 } always {
-  unfunction -m '_dotfiles_*'
+  unfunction _dotfiles_help _dotfiles_nix _dotfiles_age _dotfiles_counts _dotfiles_changes _dotfiles_status \
+    _dotfiles_update _dotfiles_record_check
 }

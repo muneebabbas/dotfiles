@@ -11,6 +11,7 @@ pkgs.testers.runNixOSTest {
     };
     programs.zsh-dotfiles.users.alice.extraConfig = "dotfiles_test_order+=(extra)";
     services.getty.autologinUser = "alice";
+    environment.systemPackages = [ pkgs.git ];
   };
 
   testScript =
@@ -52,6 +53,9 @@ pkgs.testers.runNixOSTest {
           assert "loaded=111" in alice, alice
 
       with subtest("dotfiles defers to Nix and never fetches"):
+          # A clone on a branch, which the reminder would fetch without dotfiles_install=nix.
+          machine.succeed("su alice -c 'git init -q -b main ~/clone && mkdir ~/clone/zsh'")
+          machine.succeed("su alice -c 'echo dotfiles_zsh_dir=~/clone/zsh >> ~/.zshrc.local'")
           out = machine.succeed("su -l alice -c 'DOTFILES_UPDATE_INTERVAL=0 zsh -i -c \"dotfiles status; dotfiles update\"' 2>&1")
           assert out.count("Nix manages these dotfiles") == 2, out
           machine.fail("test -e /home/alice/.cache/dotfiles/update-check")
