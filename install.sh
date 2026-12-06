@@ -243,9 +243,17 @@ sync_repo() {
     return
   fi
   info "updating $DIR"
+  local before
+  before=$(git -C "$DIR" rev-parse HEAD)
   run git -C "$DIR" fetch -q --tags origin
   checkout_ref
-  changed "dotfiles: $DIR at $REF" "dotfiles: would update $DIR to $REF"
+  if [[ $DRY_RUN == 1 ]]; then
+    summary "dotfiles: would update $DIR to $REF"
+  elif [[ $(git -C "$DIR" rev-parse HEAD) == "$before" ]]; then
+    summary "dotfiles: $DIR already at $REF"
+  else
+    summary "dotfiles: updated $DIR to $REF"
+  fi
 }
 
 # Branches track origin and fast-forward. Tags and commits check out detached. A commit no branch or tag

@@ -95,6 +95,23 @@ refs() {
   [ "$(readlink "$home/.zshrc")" = "$dir/zsh/zshrc" ] || fail "an old-layout ref changed ~/.zshrc"
 }
 
+# The default ref is a branch: the first run clones it, and a rerun fast-forwards it after upstream advances.
+branch() {
+  repo=$home/repo.git branch_dir=$home/.dotfiles-branch
+  git="git -C $repo -c user.name=test -c user.email=test@localhost"
+  as_tester "$git branch main test"
+  # shellcheck disable=SC2016
+  install_branch='cat ~/src/install.sh | bash -s -- --yes --no-packages --repo ~/repo.git --dir ~/.dotfiles-branch'
+  out=$(as_tester "$install_branch" 2>&1) || fail "installing a branch failed: $out"
+  echo "$out" | grep -q "dotfiles: cloned main to $branch_dir" || fail "the first branch run did not report the clone: $out"
+
+  as_tester "$git update-ref refs/heads/main \$($git commit-tree 'main^{tree}' -p main -m advance)"
+  tip=$(as_tester "git -C $repo rev-parse main")
+  out=$(as_tester "$install_branch" 2>&1) || fail "updating a branch failed: $out"
+  [ "$(as_tester "git -C $branch_dir rev-parse HEAD")" = "$tip" ] || fail "the rerun did not fast-forward to the branch tip"
+  echo "$out" | grep -q "dotfiles: updated $branch_dir to main" || fail "the rerun did not report the update: $out"
+}
+
 # Root's --chsh changes the login shell with a terminal and without one.
 chsh_root() {
   [ -d /root/repo.git ] || cp -r /repo /root/repo.git
@@ -146,8 +163,10 @@ main() {
   echo "$out" | grep -q 'plugins: nothing to clone' || fail "second run cloned plugins"
   if [ "$MODE" = full ]; then
     echo "$out" | grep -q 'packages: already installed' || fail "second run installed packages"
+    echo "$out" | grep -q "dotfiles: $dir already at $REF" || fail "second run did not report the checkout unchanged"
     refs
     chsh_root
+    branch
   fi
   echo "ok: $ID $MODE"
 }

@@ -111,13 +111,17 @@ compinit_calls=${#${(M)trace:#*> compinit( *|)}}
 (( compinit_calls == 1 )) || fail "compinit ran $compinit_calls times"
 
 # Syntax highlighting wraps the widgets that exist when it loads, so it must load after every other one.
+# Known file names only, because HOME or a store hash may contain "fzf" or "zoxide".
 sources=(${${(M)trace:#*> source *}##*> source })
-first_tab=${sources[(i)*/fzf-tab.plugin.zsh]}
-first_suggest=${sources[(i)*/zsh-autosuggestions.zsh]}
-last_widget=${sources[(I)(*fzf*|*zoxide*|*/zsh-autosuggestions.zsh)]}
 highlight=${sources[(I)*/zsh-syntax-highlighting.zsh]}
+suggest=${sources[(I)*/zsh-autosuggestions.zsh]}
+tab=${sources[(I)*/fzf-tab.plugin.zsh]}
+(( highlight )) || fail "syntax highlighting was not sourced: $sources"
+(( suggest )) || fail "autosuggestions was not sourced: $sources"
+(( tab || ! got[has-fzf] )) || fail "fzf-tab was not sourced: $sources"
+last_widget=${sources[(I)(*/dotfiles/(fzf|zoxide).zsh|*/fzf(|/examples)/(key-bindings|completion).zsh|*/fzf-tab.plugin.zsh|*/zsh-autosuggestions.zsh)]}
 (( highlight > last_widget )) || fail "syntax highlighting loaded before another widget: $sources"
-(( first_tab < first_suggest || ! got[has-fzf] )) || fail "fzf-tab loaded after autosuggestions: $sources"
+(( tab < suggest || ! got[has-fzf] )) || fail "fzf-tab loaded after autosuggestions: $sources"
 
 # compinit reuses a dump younger than 24 hours, and a full run marks the dump fresh.
 zdot=$tmp/zdot
