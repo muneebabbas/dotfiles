@@ -99,7 +99,7 @@ refs() {
 branch() {
   repo=$home/repo.git branch_dir=$home/.dotfiles-branch
   git="git -C $repo -c user.name=test -c user.email=test@localhost"
-  as_tester "$git branch main test"
+  as_tester "$git branch main test && $git symbolic-ref HEAD refs/heads/main"
   # shellcheck disable=SC2016
   install_branch='cat ~/src/install.sh | bash -s -- --yes --no-packages --repo ~/repo.git --dir ~/.dotfiles-branch'
   out=$(as_tester "$install_branch" 2>&1) || fail "installing a branch failed: $out"
