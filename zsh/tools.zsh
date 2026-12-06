@@ -6,9 +6,9 @@ dotfiles_init_cache() {
   local bin=${commands[$1]:A} cache=${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/$1.zsh first=""
   [[ -r $cache ]] && read -r first <$cache
   if [[ $first != "# $bin" || $bin -nt $cache ]]; then
-    mkdir -p ${cache:h}
-    if ! { print -r -- "# $bin" && "$@" 2>/dev/null } >|$cache.$$; then
-      rm -f $cache.$$
+    # A read-only cache skips the tool quietly.
+    if ! { mkdir -p ${cache:h} && { print -r -- "# $bin" && "$@" } >|$cache.$$ } 2>/dev/null; then
+      rm -f $cache.$$ 2>/dev/null
       return 1
     fi
     mv -f $cache.$$ $cache
