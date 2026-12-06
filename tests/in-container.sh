@@ -38,7 +38,8 @@ bootstrap() {
   esac
   echo 'tester ALL=(ALL) NOPASSWD: ALL' >/etc/sudoers.d/tester
   cp -r /src "$home/src"
-  chown -R "$TEST_USER" "$home/src"
+  cp -r /repo "$home/repo.git"
+  chown -R "$TEST_USER" "$home/src" "$home/repo.git"
 }
 
 as_tester() {
@@ -52,29 +53,63 @@ as_tester() {
 install() {
   if [ "$MODE" = full ]; then
     # shellcheck disable=SC2016
-    as_tester 'cat ~/src/install.sh | bash -s -- --yes --repo ~/src --ref "$REF"'
+    as_tester 'cat ~/src/install.sh | bash -s -- --yes --repo ~/repo.git --ref "$REF"'
   else
     as_tester 'bash ~/src/install.sh --yes --no-packages'
   fi
+}
+
+# Lists every path under the home directory with its size and change time, to compare before and after.
+snapshot() {
+  find "$home" -exec stat -c '%n %s %Z' {} + | sort
+}
+
+dry_run() {
+  before=$(snapshot)
+  sleep 1
+  if [ "$MODE" = full ]; then
+    # shellcheck disable=SC2016
+    as_tester 'cat ~/src/install.sh | bash -s -- --dry-run --repo ~/repo.git --ref "$REF"' >/dev/null
+    # From a clone, on a host without zsh yet.
+    as_tester 'bash ~/src/install.sh --dry-run' >/dev/null
+    ! command -v zsh >/dev/null || fail "the dry run installed zsh"
+  else
+    as_tester 'bash ~/src/install.sh --dry-run --no-packages' >/dev/null
+  fi
+  [ "$(snapshot)" = "$before" ] || fail "the dry run changed the home directory"
 }
 
 main() {
   TEST_USER=${TEST_USER:-tester}
   if [ "$TEST_USER" = root ]; then home=/root; else home=/home/tester; fi
   bootstrap
-  as_tester 'echo "# old zshrc" >~/.zshrc && echo "dotfiles_test_order+=(local)" >~/.zshrc.local'
+  if [ "$MODE" = full ]; then
+    dir=$home/.dotfiles
+    as_tester 'echo "# old zshrc" >~/.zshrc && echo "dotfiles_test_order+=(local)" >~/.zshrc.local'
+  else
+    # The old layout: ~/.zshrc linked to core/zshrc, and overrides lived in local/zshrc_local.
+    dir=$home/src
+    as_tester 'ln -s ~/src/core/zshrc ~/.zshrc && mkdir ~/src/local && echo "dotfiles_test_order+=(local)" >~/src/local/zshrc_local'
+  fi
 
+  dry_run
   install
-  if [ "$MODE" = full ]; then dir=$home/.dotfiles; else dir=$home/src; fi
   [ "$(readlink "$home/.zshrc")" = "$dir/zsh/zshrc" ] || fail ".zshrc does not link to $dir/zsh/zshrc"
-  grep -q '# old zshrc' "$home"/.zshrc.backup-* || fail "the old ~/.zshrc was not backed up"
+  if [ "$MODE" = full ]; then
+    grep -q '# old zshrc' "$home"/.zshrc.backup-* || fail "the old ~/.zshrc was not backed up"
+  else
+    [ ! -e "$dir/local/zshrc_local" ] || fail "local/zshrc_local was not moved"
+    grep -q 'dotfiles_test_order' "$home/.zshrc.local" || fail "the old overrides are not in .zshrc.local"
+  fi
 
   as_tester "SMOKE_ORDER=local timeout 180 zsh $dir/tests/smoke.zsh"
 
   echo "--- second run ---"
   out=$(install 2>&1) || fail "second run failed: $out"
   echo "$out"
-  [ "$(find "$home" -maxdepth 1 -name '.zshrc.backup-*' | wc -l)" -eq 1 ] || fail "second run made another backup"
+  backups=0
+  [ "$MODE" = full ] && backups=1
+  [ "$(find "$home" -maxdepth 1 -name '.zshrc.backup-*' | wc -l)" -eq $backups ] || fail "a run made an unexpected backup"
   echo "$out" | grep -q 'zshrc: already linked' || fail "second run relinked ~/.zshrc"
   echo "$out" | grep -q 'plugins: nothing to clone' || fail "second run cloned plugins"
   if [ "$MODE" = full ]; then

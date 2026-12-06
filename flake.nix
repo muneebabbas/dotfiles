@@ -76,6 +76,28 @@
               touch $out
             '';
 
+        # A host's own users.users.<name>.shell wins over the module's without a conflict.
+        shell-priority =
+          let
+            shellOf =
+              host:
+              (nixpkgs.lib.nixosSystem {
+                modules = [
+                  self.nixosModules.default
+                  host
+                  {
+                    nixpkgs.hostPlatform = pkgs.stdenv.hostPlatform.system;
+                    users.users.alice.isNormalUser = true;
+                    programs.zsh-dotfiles.users.alice = { };
+                  }
+                ];
+              }).config.users.users.alice.shell.outPath;
+          in
+          assert shellOf { } == pkgs.zsh.outPath;
+          assert shellOf { users.users.alice.shell = pkgs.zsh; } == pkgs.zsh.outPath;
+          assert shellOf { users.users.alice.shell = pkgs.bash; } == pkgs.bash.outPath;
+          pkgs.runCommand "shell-priority" { } "touch $out";
+
         vm = import ./nix/test.nix {
           inherit pkgs;
           module = self.nixosModules.default;

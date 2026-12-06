@@ -14,7 +14,7 @@ let
     name: user:
     pkgs.writeText "zshrc-${name}" (
       ''
-        dotfiles_plugin_dirs=(${cfg.fzfTabPackage}/share)
+        dotfiles_plugin_dirs=(${lib.concatMapStringsSep " " (p: "${p}/share") cfg.pluginPackages})
       ''
       + lib.optionalString (user.extraConfig != "") ''
         dotfiles_rc_files=(${pkgs.writeText "zshrc-${name}-extra" user.extraConfig})
@@ -39,8 +39,9 @@ in
       default = { };
       example = lib.literalExpression ''{ alice.extraConfig = "export EDITOR=vim"; }'';
       description = ''
-        Accounts whose {file}`~/.zshrc` links to the dotfiles. Each account gets zsh as its login shell and
-        `packages` in its profile. The link replaces an existing {file}`~/.zshrc`.
+        Accounts whose {file}`~/.zshrc` links to the dotfiles. Each account gets `packages` in its profile, the
+        plugins in `pluginPackages`, and zsh as its login shell unless the host sets
+        `users.users.<name>.shell` itself. The link replaces an existing {file}`~/.zshrc`.
       '';
     };
 
@@ -48,14 +49,27 @@ in
       type = lib.types.listOf lib.types.package;
       default = [
         pkgs.git
+        pkgs.fzf
         pkgs.zoxide
         pkgs.fd
       ];
-      defaultText = lib.literalExpression "[ pkgs.git pkgs.zoxide pkgs.fd ]";
+      defaultText = lib.literalExpression "[ pkgs.git pkgs.fzf pkgs.zoxide pkgs.fd ]";
       description = "Tools the dotfiles use, installed for each account in `users`.";
     };
 
-    fzfTabPackage = lib.mkPackageOption pkgs "zsh-fzf-tab" { };
+    pluginPackages = lib.mkOption {
+      type = lib.types.listOf lib.types.package;
+      default = [
+        pkgs.zsh-fzf-tab
+        pkgs.zsh-autosuggestions
+        pkgs.zsh-syntax-highlighting
+      ];
+      defaultText = lib.literalExpression "[ pkgs.zsh-fzf-tab pkgs.zsh-autosuggestions pkgs.zsh-syntax-highlighting ]";
+      description = ''
+        Packages whose {file}`share` directory holds the plugin directories. Only the accounts in `users` load
+        them, and fzf-tab loads only when fzf is installed.
+      '';
+    };
   };
 
   config = lib.mkIf (cfg.users != { }) {
@@ -64,20 +78,12 @@ in
       message = "programs.zsh-dotfiles.users.${name} needs a home directory in users.users.${name}.home.";
     }) cfg.users;
 
-    # NixOS has no per-user switch for these. They load from /etc/zshrc for every zsh user, and the dotfiles skip
-    # whatever is already loaded.
-    programs.zsh = {
-      enable = true;
-      autosuggestions.enable = lib.mkDefault true;
-      syntaxHighlighting.enable = lib.mkDefault true;
-    };
-    programs.fzf = {
-      keybindings = lib.mkDefault true;
-      fuzzyCompletion = lib.mkDefault true;
-    };
+    programs.zsh.enable = true;
 
     users.users = lib.mapAttrs (_: _: {
-      shell = pkgs.zsh;
+      # shellPackage merges with mergeOneOption, so a host's own equal definition would conflict at normal
+      # priority. users-groups.nix already sets mkDefault (1000) from defaultUserShell; 900 beats that only.
+      shell = lib.mkOverride 900 pkgs.zsh;
       inherit (cfg) packages;
     }) cfg.users;
 

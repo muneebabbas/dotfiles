@@ -19,7 +19,7 @@ It asks before it changes your login shell.
 Run it again to update. `--help` lists the flags, for example:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/muneebabbas/dotfiles/main/install.sh | bash -s -- --yes --no-packages --ref v1.0
+curl -fsSL https://raw.githubusercontent.com/muneebabbas/dotfiles/main/install.sh | bash -s -- --yes --no-packages --ref main
 ```
 
 From a clone, `./install.sh` links that clone and leaves its checkout alone.
@@ -27,7 +27,7 @@ Alpine needs `apk add bash curl` first.
 
 ## Manual install
 
-Install the packages, then clone fzf-tab, which no distribution packages:
+Install the packages, then clone fzf-tab, which no distribution packages. zshrc skips fzf-tab when fzf is missing.
 
 ```sh
 git clone https://github.com/muneebabbas/dotfiles.git ~/.dotfiles
@@ -87,10 +87,11 @@ Use the flake. It needs no clone and no imperative packages.
 | --- | --- | --- |
 | `programs.zsh-dotfiles.users.<name>` | `{ }` | Links the account's `~/.zshrc`, makes zsh its login shell and adds `packages` to its profile. |
 | `programs.zsh-dotfiles.users.<name>.extraConfig` | `""` | Zsh code that runs after the dotfiles and before `~/.zshrc.local`. |
-| `programs.zsh-dotfiles.packages` | `[ git zoxide fd ]` | Tools added to each listed account's profile. |
-| `programs.zsh-dotfiles.fzfTabPackage` | `pkgs.zsh-fzf-tab` | The fzf-tab plugin. |
+| `programs.zsh-dotfiles.packages` | `[ git fzf zoxide fd ]` | Tools added to each listed account's profile. |
+| `programs.zsh-dotfiles.pluginPackages` | `[ zsh-fzf-tab zsh-autosuggestions zsh-syntax-highlighting ]` | Plugins the listed accounts load from the store. |
 
-- The module sets `programs.zsh.autosuggestions`, `programs.zsh.syntaxHighlighting` and `programs.fzf` with `mkDefault`. NixOS applies them to every zsh user.
+- Plugins and fzf load only for the listed accounts. The module sets only `programs.zsh.enable` system-wide, which a zsh login shell needs.
+- A host's own `users.users.<name>.shell` takes precedence over the module's, without a conflict.
 - A `systemd.tmpfiles` rule links `~/.zshrc` and replaces an existing file there. Move local changes to `~/.zshrc.local` first.
 - There is no Home Manager module. Home Manager's own `programs.zsh` owns `~/.zshrc`.
 
@@ -109,3 +110,4 @@ Use the flake. It needs no clone and no imperative packages.
 
 The entry point moved from `core/zshrc` to `zsh/zshrc`. Run the installer again after you pull.
 It relinks `~/.zshrc` and moves `~/.dotfiles/local/zshrc_local` to `~/.zshrc.local`.
+The old plugin clones in `~/.zsh/` and `~/.fzf` are no longer used. Delete them.

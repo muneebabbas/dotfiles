@@ -2,25 +2,35 @@
 # Starts an interactive login zsh on a pseudo-terminal and checks what ~/.zshrc loaded.
 # SMOKE_ORDER, when set, is the expected order of the files that append to dotfiles_test_order.
 
-zmodload zsh/zpty zsh/zselect || exit 1
+zmodload zsh/zpty zsh/zselect zsh/datetime || exit 1
 
 probe=${0:A:h}/probe.zsh
 transcript=""
+tmp=$(mktemp -d) || exit 1
 
 fail() {
   print -u2 -r -- "FAIL: $*"
   print -u2 -r -- "--- transcript ---"
   print -u2 -r -- "${transcript//$'\r'/}"
   zpty -d shell 2>/dev/null
+  rm -rf $tmp
   exit 1
+}
+
+# Appends output to the transcript. fzf --height asks the terminal for the cursor position, so answer like one.
+read_chunk() {
+  local chunk
+  zpty -r -t shell chunk || return 1
+  transcript+=$chunk
+  [[ $chunk == *$'\e[6n'* ]] && zpty -w -n shell $'\e[20;1R'
+  return 0
 }
 
 # Reads output until it matches the pattern, or fails after $2 seconds.
 expect() {
-  local chunk deadline=$(( SECONDS + ${2:-60} ))
+  local deadline=$(( SECONDS + ${2:-60} ))
   while (( SECONDS < deadline )); do
-    if zpty -r -t shell chunk; then
-      transcript+=$chunk
+    if read_chunk; then
       [[ $transcript == $~1 ]] && return 0
     else
       zselect -t 10
@@ -28,6 +38,19 @@ expect() {
   done
   fail "timed out waiting for $1"
 }
+
+# Reads whatever arrives within $1 hundredths of a second.
+drain() {
+  local deadline=$(( EPOCHREALTIME + $1 / 100.0 ))
+  while (( EPOCHREALTIME < deadline )); do
+    read_chunk || zselect -t 10
+  done
+}
+
+mkdir $tmp/tab && touch $tmp/tab/smoke-tab-{alpha,beta}
+# PROMPT_SUBST must not run commands from a directory or branch name.
+inject=$tmp/'$(touch dir-pwned)'
+mkdir $inject && git -C $inject init -q -b '$(touch${IFS}branch-pwned)' repo || fail "cannot create the test repository"
 
 export TERM=xterm-256color
 zpty shell zsh -il
@@ -39,8 +62,32 @@ expect '*stty*╰─*'
 zpty -w shell "source ${(q)probe}"
 expect '*END42*'
 
+typeset -A got
+for line in ${(f)${${${transcript//$'\r'/}#*BEGIN42$'\n'}%%END42*}}; do
+  got[${line%%=*}]=${line#*=}
+done
+
 zpty -w shell 'sleep 1.2'
 expect '*sleep*1.[2-9]s*'
+
+# An ambiguous Tab lists both files, through fzf-tab when fzf exists and the completion menu otherwise.
+zpty -w shell "cd ${(q)tmp}/tab"
+zpty -w -n shell 'print -r -- TAB$((40 + 3)) smoke-tab-'$'\t'
+expect '*alpha*beta*'
+if (( got[has-fzf] )); then
+  # Enter picks the first match in fzf and returns to the command line.
+  zpty -w -n shell $'\r'
+  drain 100
+  zpty -w -n shell $'\r'
+  expect '*TAB43 smoke-tab-alpha*'
+else
+  zpty -w -n shell $'\r'
+  expect '*TAB43 smoke-tab-*'
+fi
+
+zpty -w shell "cd ${(q)inject}/repo"
+zpty -w shell 'print -r -- INJ$((40 + 4))'
+expect '*INJ44*'
 
 zpty -w shell 'exit'
 expect '*' 1
@@ -52,27 +99,51 @@ for pattern in '*command not found*' '*no such file or directory*' '*parse error
   [[ $clean == ${~pattern} ]] && fail "output matches $pattern"
 done
 
+# Only the prompt prints the branch name.
+[[ $clean == *'$(touch${IFS}branch-pwned)'* ]] || fail "the prompt did not show the branch"
+pwned=($tmp/**/*-pwned(N.))
+(( $#pwned == 0 )) || fail "the prompt ran a command from a name: $pwned"
+
+trace=("${(@f)$(zsh -i -x -c exit 2>&1)}")
+
 # The system zshrc may run compinit (NixOS, Ubuntu). Either way it must run once.
-compinit_calls=${#${(M)${(f)"$(zsh -i -x -c exit 2>&1)"}:#*> compinit( *|)}}
+compinit_calls=${#${(M)trace:#*> compinit( *|)}}
 (( compinit_calls == 1 )) || fail "compinit ran $compinit_calls times"
 
-typeset -A got
-for line in ${(f)${${clean#*BEGIN42$'\n'}%%END42*}}; do
-  got[${line%%=*}]=${line#*=}
-done
+# Syntax highlighting wraps the widgets that exist when it loads, so it must load after every other one.
+sources=(${${(M)trace:#*> source *}##*> source })
+first_tab=${sources[(i)*/fzf-tab.plugin.zsh]}
+first_suggest=${sources[(i)*/zsh-autosuggestions.zsh]}
+last_widget=${sources[(I)(*fzf*|*zoxide*|*/zsh-autosuggestions.zsh)]}
+highlight=${sources[(I)*/zsh-syntax-highlighting.zsh]}
+(( highlight > last_widget )) || fail "syntax highlighting loaded before another widget: $sources"
+(( first_tab < first_suggest || ! got[has-fzf] )) || fail "fzf-tab loaded after autosuggestions: $sources"
+
+# compinit reuses a dump younger than 24 hours, and a full run marks the dump fresh.
+zdot=$tmp/zdot
+mkdir $zdot
+completion() { ZDOTDIR=$zdot zsh -f -x -c "source ${(q)got[zsh-dir]}/completion.zsh" 2>&1 }
+[[ $(completion) == *'> compinit -d '* && -e $zdot/.zcompdump ]] || fail "the first start did not build the dump"
+[[ $(completion) == *'> compinit -C -d '* ]] || fail "a fresh dump was not reused"
+strftime -s stamp %Y%m%d%H%M $(( EPOCHSECONDS - 2 * 86400 ))
+touch -t $stamp $zdot/.zcompdump
+[[ $(completion) == *'> compinit -d '* ]] || fail "a stale dump was reused"
+fresh=($zdot/.zcompdump(N.mh-24))
+(( $#fresh )) || fail "a full compinit left the dump stale"
 
 expect_value() {
   [[ ${got[$1]} == "$2" ]] || fail "$1 is '${got[$1]}', expected '$2'"
 }
-expect_value fzf-tab 1
+expect_value fzf-tab ${got[has-fzf]}
 expect_value autosuggestions 1
 expect_value highlighting 1
 expect_value compdef 1
 expect_value prompt 11
 [[ ${got[line-finish]} == *__prompt_line_finish* ]] || fail "transient prompt hook missing"
-expect_value menu no
+if (( got[has-fzf] )); then expect_value menu no; else expect_value menu select; fi
 expect_value fzf-widget ${got[has-fzf]}
 expect_value zoxide ${got[has-zoxide]}
 [[ -z ${SMOKE_ORDER+x} ]] || expect_value order $SMOKE_ORDER
 
+rm -rf $tmp
 print -r -- "ok: interactive zsh loaded the prompt, plugins and tools without errors (fzf=${got[has-fzf]} zoxide=${got[has-zoxide]})"

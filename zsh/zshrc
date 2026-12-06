@@ -11,13 +11,15 @@ source $dotfiles_zsh_dir/tools.zsh
 source $dotfiles_zsh_dir/plugins.zsh
 
 # A plugin already loaded by the system zshrc, such as NixOS programs.zsh.*, is not loaded twice.
+# fzf-tab without fzf breaks every ambiguous completion.
 for _dotfiles_name _dotfiles_rc _dotfiles_marker in $dotfiles_plugins; do
   (( ${+functions[$_dotfiles_marker]} )) && continue
+  [[ $_dotfiles_name == fzf-tab ]] && (( ! ${+commands[fzf]} )) && continue
   dotfiles_find_plugin $_dotfiles_name $_dotfiles_rc && source $REPLY
 done
 unset _dotfiles_name _dotfiles_marker
 
-if (( ${+functions[fzf-tab-complete]} )); then
+if (( ${+functions[fzf-tab-complete]} && ${+commands[fzf]} )); then
   zstyle ':completion:*' menu no
   zstyle ':fzf-tab:complete:cd:*' fzf-preview 'ls --color $realpath'
   zstyle ':fzf-tab:complete:__zoxide_z:*' fzf-preview 'ls --color $realpath'

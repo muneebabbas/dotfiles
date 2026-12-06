@@ -17,7 +17,7 @@ This repository is public. Commit no secrets, email addresses, host names or oth
 - When you add or rename a package, change `packages_for` in `install.sh` and the matching section of `README.md`.
 - Pin each cloned plugin in `PLUGIN_SOURCES` to a tag and the commit it points at.
 - `install.sh` keeps all logic in functions and calls `main "$@"` on its last line. A repeat run changes nothing.
-- The NixOS module reuses the NixOS `programs.zsh` and `programs.fzf` options and links home files with `systemd.tmpfiles`.
+- The NixOS module loads plugins and fzf per account from store paths, never through the system-wide `programs.zsh` plugin or `programs.fzf` options. It links home files with `systemd.tmpfiles`.
 - Nix follows the infra conventions: no `with lib;`, typed options with descriptions, and comments only for constraints the code cannot show.
 
 ## Checks

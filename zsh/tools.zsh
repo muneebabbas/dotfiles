@@ -1,5 +1,21 @@
 # fzf, fd and zoxide are optional. Each block does nothing when its tool is missing.
 
+# Sets REPLY to a file holding the output of the command, rerun only when the binary changes. The caller sources
+# it at top level. Store paths keep a fixed mtime, so the cache records the path too.
+dotfiles_init_cache() {
+  local bin=${commands[$1]:A} cache=${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/$1.zsh first=""
+  [[ -r $cache ]] && read -r first <$cache
+  if [[ $first != "# $bin" || $bin -nt $cache ]]; then
+    mkdir -p ${cache:h}
+    if ! { print -r -- "# $bin" && "$@" 2>/dev/null } >|$cache.$$; then
+      rm -f $cache.$$
+      return 1
+    fi
+    mv -f $cache.$$ $cache
+  fi
+  REPLY=$cache
+}
+
 if (( ${+commands[fzf]} )); then
   export FZF_DEFAULT_OPTS='--height 40% --layout=reverse --border'
 
@@ -26,23 +42,13 @@ if (( ${+commands[fzf]} )); then
   for _dotfiles_rc in $_dotfiles_fzf_files; do
     source $_dotfiles_rc
   done
-  if ! zle -la fzf-history-widget 2>/dev/null && fzf --zsh >/dev/null 2>&1; then
-    source <(fzf --zsh)
-  fi
   unset _dotfiles_rc _dotfiles_fzf_files
+  # fzf before 0.48 has no --zsh.
+  if ! zle -la fzf-history-widget 2>/dev/null && dotfiles_init_cache fzf --zsh; then
+    source $REPLY
+  fi
 fi
 
-if (( ${+commands[zoxide]} )); then
-  # The init script changes only with the binary. Store paths keep a fixed mtime, so the cache records the path too.
-  () {
-    local bin=${commands[zoxide]:A} cache=${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/zoxide.zsh first=""
-    [[ -r $cache ]] && read -r first <$cache
-    if [[ $first != "# $bin" || $bin -nt $cache ]]; then
-      mkdir -p ${cache:h}
-      { print -r -- "# $bin" && zoxide init zsh } >|$cache.$$ && mv -f $cache.$$ $cache
-    fi
-    typeset -g _dotfiles_zoxide=$cache
-  }
-  source $_dotfiles_zoxide
-  unset _dotfiles_zoxide
+if (( ${+commands[zoxide]} )) && dotfiles_init_cache zoxide init zsh; then
+  source $REPLY
 fi

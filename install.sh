@@ -65,7 +65,7 @@ summary() { SUMMARY+=("$1"); }
 
 parse_args() {
   ASSUME_YES=0 INSTALL_PACKAGES=1 CHSH=ask DRY_RUN=0
-  REF=main REPO=$DEFAULT_REPO DIR="$HOME/.dotfiles" DIR_SET=0
+  REF=main REPO=$DEFAULT_REPO REPO_SET=0 DIR="$HOME/.dotfiles" DIR_SET=0
   while (($#)); do
     case $1 in
       -y | --yes) ASSUME_YES=1 ;;
@@ -76,7 +76,7 @@ parse_args() {
         (($# >= 2)) || die "$1 needs a value"
         case $1 in
           --ref) REF=$2 ;;
-          --repo) REPO=$2 ;;
+          --repo) REPO=$2 REPO_SET=1 ;;
           --dir) DIR=$2 DIR_SET=1 ;;
         esac
         shift
@@ -92,11 +92,14 @@ parse_args() {
   done
 }
 
-# Prompts on the terminal even when the script arrives on stdin. Without a terminal the answer is no.
+# Under curl | bash, stdin is the script, so prompts and passwords go through the terminal.
+have_tty() { { : </dev/tty; } 2>/dev/null; }
+
+# Without a terminal the answer is no.
 confirm() {
   [[ $ASSUME_YES == 0 && $DRY_RUN == 0 ]] || return 1
   local answer
-  { [[ -r /dev/tty ]] && printf '%s [y/N] ' "$1" >/dev/tty && read -r answer </dev/tty; } 2>/dev/null || return 1
+  { have_tty && printf '%s [y/N] ' "$1" >/dev/tty && read -r answer </dev/tty; } 2>/dev/null || return 1
   [[ $answer == [yY] || $answer == [yY][eE][sS] ]]
 }
 
@@ -217,6 +220,11 @@ sync_repo() {
   fi
 
   [[ -d $DIR/.git ]] || die "$DIR exists and is not a git clone. Move it away or pass --dir."
+  local origin
+  origin=$(git -C "$DIR" remote get-url origin 2>/dev/null) || die "$DIR has no origin remote"
+  if [[ $REPO_SET == 1 && $origin != "$REPO" ]]; then
+    warn "$DIR clones $origin, not $REPO. Using $origin; move $DIR away to clone $REPO."
+  fi
   if [[ -n $(git -C "$DIR" status --porcelain --untracked-files=no) ]]; then
     warn "$DIR has uncommitted changes, leaving it as it is"
     summary "dotfiles: $DIR left unchanged (uncommitted changes)"
@@ -228,7 +236,8 @@ sync_repo() {
   summary "dotfiles: $DIR at $REF"
 }
 
-# Branches track origin and fast-forward. Tags and commits check out detached.
+# Branches track origin and fast-forward. Tags and commits check out detached. A commit no branch or tag
+# reaches is fetched by name.
 checkout_ref() {
   [[ $DRY_RUN == 1 && ! -d $DIR/.git ]] && return
   if git -C "$DIR" rev-parse -q --verify "refs/remotes/origin/$REF" >/dev/null; then
@@ -240,8 +249,10 @@ checkout_ref() {
     fi
   elif git -C "$DIR" rev-parse -q --verify "$REF^{commit}" >/dev/null; then
     run git -C "$DIR" -c advice.detachedHead=false checkout -q --detach "$REF"
+  elif run git -C "$DIR" fetch -q origin "$REF" 2>/dev/null; then
+    run git -C "$DIR" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
   else
-    die "ref '$REF' not found in $REPO"
+    die "ref '$REF' not found in $(git -C "$DIR" remote get-url origin)"
   fi
 }
 
@@ -262,17 +273,26 @@ install_plugins() {
     printf '  [dry-run] clone plugins that no package provides\n'
     return
   fi
-  command -v zsh >/dev/null 2>&1 || die "zsh is not installed. Install it, or rerun without --no-packages."
+  if ! command -v zsh >/dev/null 2>&1; then
+    [[ $DRY_RUN == 1 ]] || die "zsh is not installed. Install it, or rerun without --no-packages."
+    printf '  [dry-run] clone plugins that no package provides\n'
+    return
+  fi
 
   local missing plugin_dir=${XDG_DATA_HOME:-$HOME/.local/share}/dotfiles/plugins
   # plugins.zsh owns the search path, so zsh decides what is missing.
   # shellcheck disable=SC2016
   missing=$(zsh -fc 'source "$1"; dotfiles_missing_plugins' zsh "$DIR/zsh/plugins.zsh")
 
-  local entry name url tag commit dest cloned=()
+  local entry name url tag commit dest cloned=() skipped=""
   for entry in "${PLUGIN_SOURCES[@]}"; do
     read -r name url tag commit <<<"$entry"
     dest=$plugin_dir/$name
+    # zshrc skips fzf-tab without fzf.
+    if [[ $name == fzf-tab ]] && ! command -v fzf >/dev/null 2>&1; then
+      skipped=" (fzf-tab skipped: fzf is not installed)"
+      continue
+    fi
     if [[ -d $dest/.git ]]; then
       [[ $(git -C "$dest" rev-parse HEAD) == "$commit" ]] && continue
       info "updating $name to $tag"
@@ -291,9 +311,9 @@ install_plugins() {
     cloned+=("$name")
   done
   if ((${#cloned[@]})); then
-    summary "plugins: cloned ${cloned[*]} to $plugin_dir"
+    summary "plugins: cloned ${cloned[*]} to $plugin_dir$skipped"
   else
-    summary "plugins: nothing to clone"
+    summary "plugins: nothing to clone$skipped"
   fi
 }
 
@@ -343,11 +363,16 @@ change_shell() {
     summary "login shell: unchanged (no chsh)"
     return
   }
-  if run chsh -s "$zsh"; then
+  if [[ $DRY_RUN == 1 ]]; then
+    run chsh -s "$zsh"
+  elif ! have_tty; then
+    warn "chsh needs a terminal for your password. Run: chsh -s $zsh"
+    summary "login shell: unchanged (no terminal). Run: chsh -s $zsh"
+  elif chsh -s "$zsh" </dev/tty; then
     summary "login shell: changed to $zsh"
   else
-    warn "chsh failed. Check that $zsh is listed in /etc/shells."
-    summary "login shell: unchanged (chsh failed)"
+    warn "chsh failed. Run it yourself: chsh -s $zsh"
+    summary "login shell: unchanged (chsh failed). Run: chsh -s $zsh"
   fi
 }
 
