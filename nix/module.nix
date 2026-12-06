@@ -25,14 +25,31 @@ let
     );
 in
 {
+  imports = [
+    (lib.mkRemovedOptionModule [
+      "programs"
+      "zsh-dotfiles"
+      "enable"
+    ] "List each account in programs.zsh-dotfiles.users instead.")
+  ];
+
   options.programs.zsh-dotfiles = {
     users = lib.mkOption {
       type = lib.types.attrsOf (
         lib.types.submodule {
-          options.extraConfig = lib.mkOption {
-            type = lib.types.lines;
-            default = "";
-            description = "Zsh code that runs after the dotfiles and before {file}`~/.zshrc.local`.";
+          options = {
+            extraConfig = lib.mkOption {
+              type = lib.types.lines;
+              default = "";
+              description = "Zsh code that runs after the dotfiles and before {file}`~/.zshrc.local`.";
+            };
+            # mkRemovedOptionModule needs the top-level assertions option, which a submodule lacks.
+            enable = lib.mkOption {
+              type = lib.types.nullOr lib.types.bool;
+              default = null;
+              visible = false;
+              description = "Removed. Listing an account enables it.";
+            };
           };
         }
       );
@@ -73,10 +90,21 @@ in
   };
 
   config = lib.mkIf (cfg.users != { }) {
-    assertions = lib.mapAttrsToList (name: _: {
-      assertion = config.users.users.${name}.home != "/var/empty";
-      message = "programs.zsh-dotfiles.users.${name} needs a home directory in users.users.${name}.home.";
-    }) cfg.users;
+    assertions = lib.concatLists (
+      lib.mapAttrsToList (name: user: [
+        {
+          assertion = config.users.users.${name}.home != "/var/empty";
+          message = "programs.zsh-dotfiles.users.${name} needs a home directory in users.users.${name}.home.";
+        }
+        {
+          assertion = user.enable == null;
+          message = ''
+            programs.zsh-dotfiles.users.${name}.enable was removed: listing an account enables it. Remove the
+            option, and remove the account if it was false.
+          '';
+        }
+      ]) cfg.users
+    );
 
     programs.zsh.enable = true;
 

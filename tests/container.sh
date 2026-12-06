@@ -24,9 +24,14 @@ main() {
   # CI checks out a shallow clone.
   git -C "$bare_repo" config receive.shallowUpdate true
   git -C "$root" push -q "$bare_repo" HEAD:refs/heads/test
+  # Branch old has the old layout. HIDDEN_REF is a commit that only a non-branch, non-tag ref reaches.
+  local git=(git -C "$bare_repo" -c user.name=test -c user.email=test@localhost) hidden
+  "${git[@]}" branch old "$("${git[@]}" commit-tree "$("${git[@]}" mktree </dev/null)" -m old)"
+  hidden=$("${git[@]}" commit-tree "test^{tree}" -p test -m hidden)
+  "${git[@]}" update-ref refs/hidden/test "$hidden"
 
   local args=(run --rm -v "$root:/src:ro" -v "$bare_repo:/repo:ro" -e "MODE=$mode" -e "TEST_USER=${TEST_USER:-tester}"
-    -e "REF=$(git -C "$root" rev-parse HEAD)")
+    -e "REF=$(git -C "$root" rev-parse HEAD)" -e "HIDDEN_REF=$hidden")
   # The archlinux image is amd64 only.
   if [[ $image == *archlinux* && $(uname -m) != x86_64 ]]; then
     args+=(--platform linux/amd64)

@@ -63,6 +63,11 @@ run() {
 
 summary() { SUMMARY+=("$1"); }
 
+# Records a change, or under --dry-run the change it would make.
+changed() {
+  if [[ $DRY_RUN == 1 ]]; then summary "$2"; else summary "$1"; fi
+}
+
 parse_args() {
   ASSUME_YES=0 INSTALL_PACKAGES=1 CHSH=ask DRY_RUN=0
   REF=main REPO=$DEFAULT_REPO REPO_SET=0 DIR="$HOME/.dotfiles" DIR_SET=0
@@ -180,10 +185,17 @@ install_packages() {
       run "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${missing[@]}"
       ;;
     # Arch supports no partial upgrades, so installing syncs and upgrades the system.
-    pacman) run "${SUDO[@]}" pacman -Syu --needed --noconfirm "${missing[@]}" ;;
+    pacman)
+      if [[ $ASSUME_YES == 1 || $DRY_RUN == 1 ]]; then
+        info "pacman -Syu also upgrades the whole system"
+      elif ! confirm "pacman -Syu also upgrades the whole system. Continue?"; then
+        die "not upgrading the system. Install ${missing[*]} yourself, then rerun with --no-packages."
+      fi
+      run "${SUDO[@]}" pacman -Syu --needed --noconfirm "${missing[@]}"
+      ;;
     apk) run "${SUDO[@]}" apk add "${missing[@]}" ;;
   esac
-  summary "packages: installed ${missing[*]}"
+  changed "packages: installed ${missing[*]}" "packages: would install ${missing[*]}"
 }
 
 # A clone holds the files this script needs, so a local run links it in place.
@@ -215,7 +227,7 @@ sync_repo() {
     info "cloning $REPO to $DIR"
     run git clone -q "$REPO" "$DIR"
     checkout_ref
-    summary "dotfiles: cloned $REF to $DIR"
+    changed "dotfiles: cloned $REF to $DIR" "dotfiles: would clone $REF to $DIR"
     return
   fi
 
@@ -233,26 +245,37 @@ sync_repo() {
   info "updating $DIR"
   run git -C "$DIR" fetch -q --tags origin
   checkout_ref
-  summary "dotfiles: $DIR at $REF"
+  changed "dotfiles: $DIR at $REF" "dotfiles: would update $DIR to $REF"
 }
 
 # Branches track origin and fast-forward. Tags and commits check out detached. A commit no branch or tag
-# reaches is fetched by name.
+# reaches is fetched by name. A ref without zsh/plugins.zsh is refused before the checkout moves.
 checkout_ref() {
   [[ $DRY_RUN == 1 && ! -d $DIR/.git ]] && return
+  local target
   if git -C "$DIR" rev-parse -q --verify "refs/remotes/origin/$REF" >/dev/null; then
+    target=origin/$REF
+  elif git -C "$DIR" rev-parse -q --verify "$REF^{commit}" >/dev/null; then
+    target=$REF
+  elif run git -C "$DIR" fetch -q origin "$REF" 2>/dev/null; then
+    target=FETCH_HEAD
+  else
+    die "ref '$REF' not found in $(git -C "$DIR" remote get-url origin)"
+  fi
+  if git -C "$DIR" rev-parse -q --verify "$target^{commit}" >/dev/null &&
+    ! git -C "$DIR" cat-file -e "$target:zsh/plugins.zsh" 2>/dev/null; then
+    die "ref $REF predates this installer. Pass a newer --ref."
+  fi
+
+  if [[ $target == "origin/$REF" ]]; then
     if git -C "$DIR" rev-parse -q --verify "refs/heads/$REF" >/dev/null; then
       run git -C "$DIR" checkout -q "$REF"
       run git -C "$DIR" merge -q --ff-only "origin/$REF" || die "$DIR: branch $REF has diverged from origin/$REF"
     else
       run git -C "$DIR" checkout -q -b "$REF" --track "origin/$REF"
     fi
-  elif git -C "$DIR" rev-parse -q --verify "$REF^{commit}" >/dev/null; then
-    run git -C "$DIR" -c advice.detachedHead=false checkout -q --detach "$REF"
-  elif run git -C "$DIR" fetch -q origin "$REF" 2>/dev/null; then
-    run git -C "$DIR" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
   else
-    die "ref '$REF' not found in $(git -C "$DIR" remote get-url origin)"
+    run git -C "$DIR" -c advice.detachedHead=false checkout -q --detach "$target"
   fi
 }
 
@@ -265,7 +288,7 @@ migrate_local() {
     return
   fi
   run mv "$old" "$new"
-  summary "local overrides: moved $old to $new"
+  changed "local overrides: moved $old to $new" "local overrides: would move $old to $new"
 }
 
 install_plugins() {
@@ -311,7 +334,7 @@ install_plugins() {
     cloned+=("$name")
   done
   if ((${#cloned[@]})); then
-    summary "plugins: cloned ${cloned[*]} to $plugin_dir$skipped"
+    changed "plugins: cloned ${cloned[*]} to $plugin_dir$skipped" "plugins: would clone ${cloned[*]} to $plugin_dir$skipped"
   else
     summary "plugins: nothing to clone$skipped"
   fi
@@ -331,11 +354,16 @@ link_zshrc() {
     local backup
     backup=$link.backup-$(date +%Y%m%d-%H%M%S)
     run mv "$link" "$backup"
-    summary "zshrc: backed up to $backup"
+    changed "zshrc: backed up to $backup" "zshrc: would back up to $backup"
   fi
   run ln -sfn "$target" "$link"
-  ok "linked $link -> $target"
-  summary "zshrc: linked to $target"
+  if [[ $DRY_RUN == 1 ]]; then
+    info "would link $link -> $target"
+    summary "zshrc: would link to $target"
+  else
+    ok "linked $link -> $target"
+    summary "zshrc: linked to $target"
+  fi
 }
 
 login_shell() {
@@ -363,12 +391,16 @@ change_shell() {
     summary "login shell: unchanged (no chsh)"
     return
   }
+  # Root's chsh asks for no password, so it needs no terminal.
+  local input=/dev/tty
+  [[ $(id -u) == 0 ]] && input=/dev/null
   if [[ $DRY_RUN == 1 ]]; then
     run chsh -s "$zsh"
-  elif ! have_tty; then
+    summary "login shell: would change to $zsh"
+  elif [[ $input == /dev/tty ]] && ! have_tty; then
     warn "chsh needs a terminal for your password. Run: chsh -s $zsh"
     summary "login shell: unchanged (no terminal). Run: chsh -s $zsh"
-  elif chsh -s "$zsh" </dev/tty; then
+  elif chsh -s "$zsh" <"$input"; then
     summary "login shell: changed to $zsh"
   else
     warn "chsh failed. Run it yourself: chsh -s $zsh"
@@ -421,6 +453,9 @@ main() {
   info "installing dotfiles on $OS_NAME$mode"
   install_packages
   sync_repo
+  if [[ $DRY_RUN == 0 && ! -f $DIR/zsh/plugins.zsh ]]; then
+    die "$DIR has no zsh/plugins.zsh, so its checkout predates this installer. Check out a newer ref and rerun."
+  fi
   migrate_local
   install_plugins
   link_zshrc

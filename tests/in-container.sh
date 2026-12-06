@@ -31,7 +31,8 @@ bootstrap() {
       ;;
     alpine)
       # shellcheck disable=SC2086
-      apk add -q bash sudo $extra
+      # shadow provides chsh and util-linux-misc provides script, for chsh_root.
+      apk add -q bash sudo shadow util-linux-misc $extra
       adduser -D -s /bin/sh tester
       ;;
     *) fail "unsupported image: $ID" ;;
@@ -44,9 +45,9 @@ bootstrap() {
 
 as_tester() {
   if [ "$TEST_USER" = root ]; then
-    env HOME="$home" REF="$REF" MODE="$MODE" sh -c "$1"
+    env HOME="$home" REF="$REF" HIDDEN_REF="$HIDDEN_REF" MODE="$MODE" sh -c "$1"
   else
-    sudo -u tester -H env HOME="$home" PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin REF="$REF" MODE="$MODE" sh -c "$1"
+    sudo -u tester -H env HOME="$home" PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin REF="$REF" HIDDEN_REF="$HIDDEN_REF" MODE="$MODE" sh -c "$1"
   fi
 }
 
@@ -77,6 +78,37 @@ dry_run() {
     as_tester 'bash ~/src/install.sh --dry-run --no-packages' >/dev/null
   fi
   [ "$(snapshot)" = "$before" ] || fail "the dry run changed the home directory"
+}
+
+# Fetches a commit by name, and refuses a ref with the old layout without moving the checkout.
+refs() {
+  # shellcheck disable=SC2016
+  as_tester 'cat ~/src/install.sh | bash -s -- --yes --repo ~/repo.git --ref "$HIDDEN_REF"' >/dev/null ||
+    fail "--ref failed for a commit no branch reaches"
+  [ "$(as_tester "git -C $dir rev-parse HEAD")" = "$HIDDEN_REF" ] || fail "--ref did not fetch a commit no branch reaches"
+
+  if out=$(as_tester 'cat ~/src/install.sh | bash -s -- --yes --repo ~/repo.git --ref old' 2>&1); then
+    fail "an old-layout ref installed: $out"
+  fi
+  echo "$out" | grep -q 'ref old predates this installer' || fail "an old-layout ref gave the wrong error: $out"
+  [ "$(as_tester "git -C $dir rev-parse HEAD")" = "$HIDDEN_REF" ] || fail "an old-layout ref moved the checkout"
+  [ "$(readlink "$home/.zshrc")" = "$dir/zsh/zshrc" ] || fail "an old-layout ref changed ~/.zshrc"
+}
+
+# Root's --chsh changes the login shell with a terminal and without one.
+chsh_root() {
+  [ -d /root/repo.git ] || cp -r /repo /root/repo.git
+  zsh=$(command -v zsh)
+  install="cat /src/install.sh | bash -s -- --yes --chsh --repo /root/repo.git --ref $REF"
+  old_shell=$(getent passwd root | cut -d: -f7)
+
+  if (: </dev/tty) 2>/dev/null; then fail "the no-terminal case has a terminal"; fi
+  HOME=/root sh -c "$install" </dev/null >/dev/null
+  [ "$(getent passwd root | cut -d: -f7)" = "$zsh" ] || fail "--chsh as root without a terminal kept $old_shell"
+
+  chsh -s "$old_shell" root
+  HOME=/root SHELL=/bin/sh script -qec "$install" /dev/null </dev/null >/dev/null
+  [ "$(getent passwd root | cut -d: -f7)" = "$zsh" ] || fail "--chsh as root with a terminal kept $old_shell"
 }
 
 main() {
@@ -114,6 +146,8 @@ main() {
   echo "$out" | grep -q 'plugins: nothing to clone' || fail "second run cloned plugins"
   if [ "$MODE" = full ]; then
     echo "$out" | grep -q 'packages: already installed' || fail "second run installed packages"
+    refs
+    chsh_root
   fi
   echo "ok: $ID $MODE"
 }

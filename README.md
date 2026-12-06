@@ -51,6 +51,9 @@ There, run `unminimize` or install fzf 0.48 or later for the fzf key bindings.
 sudo pacman -Syu --needed zsh git fzf zoxide fd zsh-autosuggestions zsh-syntax-highlighting
 ```
 
+Arch supports no partial upgrades, so when packages are missing the installer upgrades the whole system.
+It asks first, unless you pass `--yes`.
+
 ### Alpine
 
 ```sh
@@ -94,6 +97,7 @@ Use the flake. It needs no clone and no imperative packages.
 - A host's own `users.users.<name>.shell` takes precedence over the module's, without a conflict.
 - A `systemd.tmpfiles` rule links `~/.zshrc` and replaces an existing file there. Move local changes to `~/.zshrc.local` first.
 - There is no Home Manager module. Home Manager's own `programs.zsh` owns `~/.zshrc`.
+- `programs.zsh.enableCompletion` runs `compinit` from `/etc/zshrc`, so the dotfiles' 24-hour completion cache does not apply.
 
 ## Customize
 
@@ -111,3 +115,5 @@ Use the flake. It needs no clone and no imperative packages.
 The entry point moved from `core/zshrc` to `zsh/zshrc`. Run the installer again after you pull.
 It relinks `~/.zshrc` and moves `~/.dotfiles/local/zshrc_local` to `~/.zshrc.local`.
 The old plugin clones in `~/.zsh/` and `~/.fzf` are no longer used. Delete them.
+
+On NixOS, replace `programs.zsh-dotfiles.enable` and `users.<name>.enable = true` with `programs.zsh-dotfiles.users.<name> = { }`.

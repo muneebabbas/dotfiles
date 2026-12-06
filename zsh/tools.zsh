@@ -28,25 +28,30 @@ if (( ${+commands[fzf]} )); then
   # NixOS programs.fzf loads these from /etc/zshrc. Otherwise use the distro's files, then fzf itself.
   typeset -ga _dotfiles_fzf_files=()
   () {
-    local name marker dir
+    local name marker dir loaded=0 missing=0
     for name marker in key-bindings fzf-history-widget completion fzf-completion; do
-      zle -la $marker 2>/dev/null && continue
+      if zle -la $marker 2>/dev/null; then
+        loaded=1
+        continue
+      fi
       for dir in /usr/share/fzf /usr/share/zsh/plugins/fzf /usr/share/doc/fzf/examples; do
         if [[ -r $dir/$name.zsh ]]; then
           _dotfiles_fzf_files+=($dir/$name.zsh)
-          break
+          continue 2
         fi
       done
+      missing=1
     done
+    # fzf --zsh prints both parts, so it replaces the files only when neither part is loaded yet.
+    # fzf before 0.48 has no --zsh.
+    if (( missing && !loaded )) && dotfiles_init_cache fzf --zsh; then
+      _dotfiles_fzf_files=($REPLY)
+    fi
   }
   for _dotfiles_rc in $_dotfiles_fzf_files; do
     source $_dotfiles_rc
   done
   unset _dotfiles_rc _dotfiles_fzf_files
-  # fzf before 0.48 has no --zsh.
-  if ! zle -la fzf-history-widget 2>/dev/null && dotfiles_init_cache fzf --zsh; then
-    source $REPLY
-  fi
 fi
 
 if (( ${+commands[zoxide]} )) && dotfiles_init_cache zoxide init zsh; then
