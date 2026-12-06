@@ -43,9 +43,13 @@ kill_matching() {
   return 0
 }
 
-# Waits for the background fetches to finish.
+# Waits for the background fetch to finish. Right after the start returns, the fork may not have exec'd yet, and a
+# local fetch may finish between two polls, so give it two seconds to appear.
 wait_fetch() {
-  local deadline=$(( SECONDS + 30 ))
+  local appear=$(( EPOCHREALTIME + 2 )) deadline=$(( SECONDS + 30 ))
+  while [[ -z $(matching "dotfiles-fetch*$tmp/") ]] && (( EPOCHREALTIME < appear )); do
+    zselect -t 2
+  done
   while [[ -n $(matching "dotfiles-fetch*$tmp/") ]]; do
     (( SECONDS < deadline )) || fail "the background fetch did not finish"
     zselect -t 10
