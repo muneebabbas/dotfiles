@@ -15,9 +15,9 @@ transcript=""
 
 cleanup() {
   zpty -d shell 2>/dev/null
-  kill_matching $tmp/bin/git-remote-
-  kill_matching "dotfiles-fetch*$tmp/"
+  [[ -s $tmp/slow.pid ]] && kill $(<$tmp/slow.pid) 2>/dev/null
   git -C $clone remote set-url origin $upstream
+  git -C $clone config --unset core.sshCommand 2>/dev/null
   chmod -R u+w $tmp
   rm -rf $tmp
 }
@@ -27,35 +27,6 @@ fail() {
   [[ -n $transcript ]] && print -u2 -r -- "--- transcript ---"$'\n'"${transcript//$'\r'/}"
   cleanup
   exit 1
-}
-
-# Prints the PIDs of processes whose command line contains $1.
-matching() {
-  local f
-  for f in /proc/<->/cmdline(N); do
-    { [[ $(<$f) == *${~1}* ]] } 2>/dev/null && print -r -- ${${f%/cmdline}#/proc/}
-  done
-}
-
-kill_matching() {
-  local -a pids=($(matching $1))
-  (( $#pids )) && kill $pids 2>/dev/null
-  return 0
-}
-
-# Waits for the background fetch to finish. Right after the start returns, the fork may not have exec'd yet, and a
-# local fetch may finish between two polls, so give it two seconds to appear. setsid forks when it leads a process
-# group, so no process matches for a moment while its child execs: the fetch counts as done after three empty polls.
-wait_fetch() {
-  local appear=$(( EPOCHREALTIME + 2 )) deadline=$(( SECONDS + 30 )) gone=0
-  while [[ -z $(matching "dotfiles-fetch*$tmp/") ]] && (( EPOCHREALTIME < appear )); do
-    zselect -t 2
-  done
-  while (( gone < 3 )); do
-    (( SECONDS < deadline )) || fail "the background fetch did not finish"
-    if [[ -n $(matching "dotfiles-fetch*$tmp/") ]]; then gone=0; else (( gone++ )); fi
-    zselect -t 10
-  done
 }
 
 branch=$(git -C $clone symbolic-ref -q --short HEAD) || fail "$clone is not on a branch"
@@ -80,6 +51,8 @@ without_zle() {
 }
 run() { DOTFILES_UPDATE_CHECK=0 zsh -ic "$1" 2>&1 | without_zle }
 start() { zsh -ic exit 2>&1 | without_zle }
+# The background fetch inherits fd 9 and holds it until it exits, so this returns only after the fetch has finished.
+start_waiting() { zsh -ic exit 2>&1 9>&1 | without_zle }
 expect_in() { [[ $2 == *"$1"* ]] || fail "expected '$1' in: $2" }
 expect_empty() { [[ -z $2 ]] || fail "$1 printed: $2" }
 
@@ -112,9 +85,8 @@ expect_in "rc=1" $out
 git -C $clone checkout -q -- README.md || fail "cannot restore README.md"
 
 # --- the reminder ---
-out=$(DOTFILES_UPDATE_INTERVAL=0 start)
+out=$(DOTFILES_UPDATE_INTERVAL=0 start_waiting)
 expect_empty "a start that fetches" $out
-wait_fetch
 [[ $(<$state) == <->" 1" ]] || fail "the background fetch recorded '$(<$state)', expected 1 commit behind"
 [[ $(start) == "dotfiles: 1 new commit, run dotfiles update" ]] || fail "no reminder when behind: $(start)"
 expect_empty "a start with DOTFILES_UPDATE_CHECK=0" "$(DOTFILES_UPDATE_CHECK=0 start)"
@@ -127,8 +99,8 @@ git -C $clone reset -q --hard HEAD~1 || fail "cannot reset"
 
 # Under the NixOS module, a clone that is behind and due a fetch is left alone.
 rm -rf $XDG_CACHE_HOME
-expect_empty "a start with dotfiles_install=nix" "$(dotfiles_install=nix DOTFILES_UPDATE_INTERVAL=0 start)"
-[[ ! -e $state && -z $(matching "dotfiles-fetch*$tmp/") ]] || fail "dotfiles_install=nix started a fetch"
+expect_empty "a start with dotfiles_install=nix" "$(dotfiles_install=nix DOTFILES_UPDATE_INTERVAL=0 start_waiting)"
+[[ ! -e $state ]] || fail "dotfiles_install=nix started a fetch"
 
 # --- the interval ---
 rm -rf $XDG_CACHE_HOME
@@ -140,11 +112,10 @@ expect_empty "a start with DOTFILES_UPDATE_CHECK=0" "$(DOTFILES_UPDATE_CHECK=0 D
 mkdir -p ${state:h} || fail "cannot create ${state:h}"
 print -r -- "$(( EPOCHSECONDS - 600 )) 0" >$state
 recent=$(<$state)
-DOTFILES_UPDATE_INTERVAL=3600 start >/dev/null
-[[ -z $(matching "dotfiles-fetch*$tmp/") && $(<$state) == $recent ]] || fail "a fetch started within the interval"
+DOTFILES_UPDATE_INTERVAL=3600 start_waiting >/dev/null
+[[ $(<$state) == $recent ]] || fail "a fetch started within the interval"
 print -r -- "$(( EPOCHSECONDS - 7200 )) 0" >$state
-DOTFILES_UPDATE_INTERVAL=3600 start >/dev/null
-wait_fetch
+DOTFILES_UPDATE_INTERVAL=3600 start_waiting >/dev/null
 read -r -A fetched <$state
 (( fetched[1] >= EPOCHSECONDS - 60 )) || fail "no fetch after the interval: $fetched"
 
@@ -152,8 +123,7 @@ read -r -A fetched <$state
 set_origin() { git -C $clone remote set-url origin $1 || fail "cannot point origin at $1" }
 set_origin $tmp/missing.git
 rm -rf $XDG_CACHE_HOME
-expect_empty "a start with a missing upstream" "$(DOTFILES_UPDATE_INTERVAL=0 start)"
-wait_fetch
+expect_empty "a start with a missing upstream" "$(DOTFILES_UPDATE_INTERVAL=0 start_waiting)"
 
 # --- the background fetch never runs an askpass program ---
 # Without a terminal, git asks GIT_ASKPASS, core.askPass or SSH_ASKPASS for credentials, and ssh asks SSH_ASKPASS
@@ -177,9 +147,8 @@ for remote reached in cred::upstream cred-reached ssh://example.invalid/repo.git
   set_origin $remote
   rm -rf $XDG_CACHE_HOME
   out=$(GIT_ASKPASS=$tmp/bin/askpass SSH_ASKPASS=$tmp/bin/askpass DISPLAY=:0 PATH=$tmp/bin:$PATH \
-    DOTFILES_UPDATE_INTERVAL=0 start)
+    DOTFILES_UPDATE_INTERVAL=0 start_waiting)
   expect_empty "a start with $remote" $out
-  wait_fetch
   [[ -e $tmp/$reached ]] || fail "the background fetch never reached $remote"
   [[ ! -e $tmp/askpass-ran ]] || fail "the background fetch to $remote ran an askpass program"
 done
@@ -191,9 +160,29 @@ exit 255" >$tmp/bin/git-ssh
 chmod +x $tmp/bin/git-ssh || fail "cannot create the GIT_SSH wrapper"
 set_origin ssh://example.invalid/repo.git
 rm -rf $XDG_CACHE_HOME $tmp/ssh-reached
-expect_empty "a start with GIT_SSH" "$(GIT_SSH=$tmp/bin/git-ssh PATH=$tmp/bin:$PATH DOTFILES_UPDATE_INTERVAL=0 start)"
-wait_fetch
+expect_empty "a start with GIT_SSH" \
+  "$(GIT_SSH=$tmp/bin/git-ssh PATH=$tmp/bin:$PATH DOTFILES_UPDATE_INTERVAL=0 start_waiting)"
 [[ -e $tmp/git-ssh-used && ! -e $tmp/ssh-reached ]] || fail "the background fetch ignored GIT_SSH"
+
+# GIT_SSH_COMMAND and core.sshCommand take precedence over GIT_SSH, and get BatchMode.
+print -r -- "#!/bin/sh
+echo \"\$*\" >${(q)tmp}/ssh-command-args
+exit 255" >$tmp/bin/ssh-command
+chmod +x $tmp/bin/ssh-command || fail "cannot create the ssh command wrapper"
+for setting in GIT_SSH_COMMAND core.sshCommand; do
+  rm -rf $XDG_CACHE_HOME $tmp/git-ssh-used $tmp/ssh-command-args
+  if [[ $setting == core.sshCommand ]]; then
+    git -C $clone config core.sshCommand $tmp/bin/ssh-command || fail "cannot set core.sshCommand"
+    out=$(GIT_SSH=$tmp/bin/git-ssh DOTFILES_UPDATE_INTERVAL=0 start_waiting)
+    git -C $clone config --unset core.sshCommand
+  else
+    out=$(GIT_SSH_COMMAND=$tmp/bin/ssh-command GIT_SSH=$tmp/bin/git-ssh DOTFILES_UPDATE_INTERVAL=0 start_waiting)
+  fi
+  expect_empty "a start with $setting and GIT_SSH" $out
+  [[ -e $tmp/ssh-command-args && ! -e $tmp/git-ssh-used ]] || fail "the background fetch did not use $setting"
+  [[ " $(<$tmp/ssh-command-args) " == *" BatchMode=yes "* ]] ||
+    fail "the background fetch ran $setting without BatchMode: $(<$tmp/ssh-command-args)"
+done
 set_origin $upstream
 
 git -C $clone checkout -q --detach || fail "cannot detach HEAD"
@@ -209,8 +198,12 @@ expect_in "git is not installed" "$(PATH=$tmp/nogit run 'dotfiles status')"
 
 if (( EUID )); then
   mkdir -p $tmp/readonly && chmod 555 $tmp/readonly || fail "cannot create a read-only cache"
-  expect_empty "a start with a read-only cache" "$(XDG_CACHE_HOME=$tmp/readonly DOTFILES_UPDATE_INTERVAL=0 start)"
-  [[ -z $(matching "dotfiles-fetch*$tmp/") ]] || fail "a read-only cache started a fetch, which would repeat on every start"
+  set_origin cred::upstream
+  rm -f $tmp/cred-reached
+  expect_empty "a start with a read-only cache" \
+    "$(XDG_CACHE_HOME=$tmp/readonly PATH=$tmp/bin:$PATH DOTFILES_UPDATE_INTERVAL=0 start_waiting)"
+  [[ ! -e $tmp/cred-reached ]] || fail "a read-only cache started a fetch, which would repeat on every start"
+  set_origin $upstream
 fi
 
 # --- a due fetch neither blocks the prompt nor prints, and cannot prompt on the terminal ---
@@ -224,13 +217,16 @@ pty_until() {
   done
 }
 
-# Starts an interactive shell on a terminal, with origin at $1 and a fetch due.
+# Starts an interactive shell on a terminal, with origin at $1 and a fetch due. The shell and its background fetch
+# inherit fd 9, so $tmp/fetch-gone appears once both have exited.
 pty_start() {
   set_origin $1
-  rm -rf $XDG_CACHE_HOME
+  rm -rf $XDG_CACHE_HOME $tmp/fetch-gone
   transcript=""
   started=$EPOCHREALTIME
+  exec 9> >(cat >/dev/null; : >$tmp/fetch-gone) || fail "cannot open the exit pipe"
   zpty shell "cd ${(q)tmp} && PATH=${(q)tmp}/bin:\$PATH DOTFILES_UPDATE_INTERVAL=0 zsh -i"
+  exec 9>&-
   deadline=$(( SECONDS + 30 ))
   pty_until '*╰─*' "no prompt"
 }
@@ -246,13 +242,23 @@ pty_check() {
   done
 }
 
+# Waits for the shell and its background fetch to exit, so a late write to the state file cannot reach the next case.
+pty_gone() {
+  deadline=$(( SECONDS + 30 ))
+  until [[ -e $tmp/fetch-gone ]]; do
+    (( SECONDS < deadline )) || fail "the background fetch did not finish"
+    zselect -t 10
+  done
+}
+
 # A hanging upstream: the fetch outlives the shell.
-print -r -- $'#!/bin/sh\nsleep 60' >$tmp/bin/git-remote-slow && chmod +x $tmp/bin/git-remote-slow ||
-  fail "cannot create the slow remote"
+print -r -- "#!/bin/sh
+echo \$\$ >${(q)tmp}/slow.pid.new && mv ${(q)tmp}/slow.pid.new ${(q)tmp}/slow.pid
+exec sleep 60" >$tmp/bin/git-remote-slow && chmod +x $tmp/bin/git-remote-slow || fail "cannot create the slow remote"
 pty_start slow::upstream
 elapsed=$(( EPOCHREALTIME - started ))
 (( elapsed < 3 )) || fail "the prompt took ${elapsed}s with a hanging upstream"
-until [[ -n $(matching $tmp/bin/git-remote-slow) ]]; do
+until [[ -s $tmp/slow.pid ]]; do
   (( SECONDS < deadline )) || fail "the background fetch did not start"
   zselect -t 10
 done
@@ -261,13 +267,17 @@ pty_check
 zpty -w shell exit
 zselect -t 50
 zpty -d shell 2>/dev/null
-[[ -n $(matching $tmp/bin/git-remote-slow) ]] || fail "the background fetch died with the shell"
-kill_matching $tmp/bin/git-remote-slow
+read -r slow_pid <$tmp/slow.pid
+kill -0 $slow_pid 2>/dev/null || fail "the background fetch died with the shell"
+kill $slow_pid
+rm -f $tmp/slow.pid
+pty_gone
 
 # A remote that prompts on /dev/tty, as ssh and credential helpers do: without a terminal it cannot, so it exits.
 print -r -- "#!/bin/sh
 touch ${(q)tmp}/tty-reached
-if { echo PASSWORD-PROMPT >/dev/tty; } 2>/dev/null; then read -r line </dev/tty; fi" >$tmp/bin/git-remote-tty &&
+if { echo PASSWORD-PROMPT >/dev/tty; } 2>/dev/null; then read -r line </dev/tty; fi
+touch ${(q)tmp}/tty-done" >$tmp/bin/git-remote-tty &&
   chmod +x $tmp/bin/git-remote-tty || fail "cannot create the tty remote"
 pty_start tty::upstream
 until [[ -e $tmp/tty-reached ]]; do
@@ -275,13 +285,14 @@ until [[ -e $tmp/tty-reached ]]; do
   zselect -t 10
 done
 deadline=$(( SECONDS + 10 ))
-while [[ -n $(matching $tmp/bin/git-remote-tty) ]] && (( SECONDS < deadline )); do
+while [[ ! -e $tmp/tty-done ]] && (( SECONDS < deadline )); do
   if zpty -r -t shell chunk; then transcript+=$chunk; else zselect -t 10; fi
 done
 [[ ${transcript//$'\r'/} != *PASSWORD-PROMPT* ]] || fail "the background fetch prompted on the terminal"
-[[ -z $(matching $tmp/bin/git-remote-tty) ]] || fail "the tty remote is still waiting for an answer"
+[[ -e $tmp/tty-done ]] || fail "the tty remote is still waiting for an answer"
 pty_check
 zpty -d shell 2>/dev/null
+pty_gone
 transcript=""
 set_origin $upstream
 
