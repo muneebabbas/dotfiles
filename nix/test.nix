@@ -50,5 +50,10 @@ pkgs.testers.runNixOSTest {
           assert "loaded=000" in bob, bob
           alice = machine.succeed("su -l alice -c 'zsh -i -c \"source ${loaded}\"' 2>&1")
           assert "loaded=111" in alice, alice
+
+      with subtest("dotfiles defers to Nix and never fetches"):
+          out = machine.succeed("su -l alice -c 'DOTFILES_UPDATE_INTERVAL=0 zsh -i -c \"dotfiles status; dotfiles update\"' 2>&1")
+          assert out.count("Nix manages these dotfiles") == 2, out
+          machine.fail("test -e /home/alice/.cache/dotfiles/update-check")
     '';
 }

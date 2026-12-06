@@ -86,7 +86,7 @@
                 cd ${self}
                 statix check .
                 deadnix --fail .
-                for file in zsh/zshrc zsh/*.zsh tests/*.zsh scripts/*.zsh; do
+                for file in zsh/zshrc zsh/*.zsh zsh/functions/* tests/*.zsh scripts/*.zsh; do
                   zsh -n "$file"
                 done
                 touch $out

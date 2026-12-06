@@ -16,7 +16,7 @@ curl -fsSL https://raw.githubusercontent.com/muneebabbas/dotfiles/main/install.s
 The installer installs the packages below, clones this repository to `~/.dotfiles` and links `~/.zshrc` to `~/.dotfiles/zsh/zshrc`.
 It backs up an existing `~/.zshrc` to `~/.zshrc.backup-DATE`.
 It asks before it changes your login shell.
-Run it again to update. `--help` lists the flags, for example:
+`--help` lists the flags, for example:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/muneebabbas/dotfiles/main/install.sh | bash -s -- --yes --no-packages --ref main
@@ -84,8 +84,6 @@ Use the flake. It needs no clone and no imperative packages.
 }
 ```
 
-`nix flake update dotfiles` and a rebuild update it.
-
 | Option | Default | Effect |
 | --- | --- | --- |
 | `programs.zsh-dotfiles.users.<name>` | `{ }` | Links the account's `~/.zshrc`, makes zsh its login shell and adds `packages` to its profile. |
@@ -99,6 +97,21 @@ Use the flake. It needs no clone and no imperative packages.
 - There is no Home Manager module. Home Manager's own `programs.zsh` owns `~/.zshrc`.
 - `programs.zsh.enableCompletion` runs `compinit` from `/etc/zshrc`, so the dotfiles' 24-hour completion cache does not apply.
 
+## Update
+
+On a clone host, `dotfiles status` shows the checkout's commit and branch, how far it is from upstream as of the last fetch, and whether it has local changes.
+`dotfiles update` fetches, then fast-forwards the branch and reruns `install.sh` from the clone.
+That clones new plugin pins, relinks `~/.zshrc` and installs missing packages; it never changes the login shell.
+It asks for your sudo password only when a package is missing, and `dotfiles update --no-packages` skips packages.
+It refuses a tree with uncommitted changes, a branch that has diverged from upstream and a detached checkout, such as a `--ref` tag.
+Run `exec zsh` afterwards.
+
+At most once per `DOTFILES_UPDATE_INTERVAL`, a shell start runs `git fetch` in the background. When the clone is behind, later starts print one line such as `dotfiles: 3 new commits, run dotfiles update`.
+Nothing is pulled automatically.
+
+On NixOS, `nix flake update dotfiles` in the configuration that imports the flake, then a rebuild, updates the dotfiles.
+There `dotfiles status` and `dotfiles update` only say so, and shells never fetch.
+
 ## Customize
 
 `~/.zshrc.local` runs last. Put machine-specific settings there.
@@ -109,6 +122,8 @@ Use the flake. It needs no clone and no imperative packages.
 | `SHOW_CMD_TIME` | `1` | `0` hides the command duration. |
 | `CMD_TIME_THRESHOLD` | `1` | Shortest duration shown, in seconds. |
 | `SHOW_CLOCK` | `1` | `0` hides the clock. |
+| `DOTFILES_UPDATE_CHECK` | `1` | `0` turns off the background fetch and the update reminder. |
+| `DOTFILES_UPDATE_INTERVAL` | `86400` | Seconds between background fetches. |
 
 ## Upgrading from the old layout
 

@@ -95,7 +95,7 @@ zpty -d shell 2>/dev/null
 
 clean=${transcript//$'\r'/}
 for pattern in '*command not found*' '*no such file or directory*' '*parse error*' '*bad pattern*' \
-  '*permission denied*' '*insecure*' '*(zshrc|.zsh):<->: *' '*zsh: *'; do
+  '*permission denied*' '*insecure*' '*(zshrc|.zsh):<->: *' '*zsh: *' '*\[<->\] <->*'; do
   [[ $clean == ${~pattern} ]] && fail "output matches $pattern"
 done
 
@@ -147,6 +147,7 @@ expect_value prompt 11
 if (( got[has-fzf] )); then expect_value menu no; else expect_value menu select; fi
 expect_value fzf-widget ${got[has-fzf]}
 expect_value zoxide ${got[has-zoxide]}
+expect_value dotfiles 1
 [[ -z ${SMOKE_ORDER+x} ]] || expect_value order $SMOKE_ORDER
 
 rm -rf $tmp
