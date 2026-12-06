@@ -1,22 +1,85 @@
 {
-  description = "Modular zsh dotfiles with NixOS support";
+  description = "Zsh configuration for Linux hosts, with a NixOS module";
 
-  inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-  };
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
 
-  outputs = { self, nixpkgs }:
+  outputs =
+    { self, nixpkgs }:
     let
-      # Support both x86_64 and aarch64 Linux systems
-      supportedSystems = [ "x86_64-linux" "aarch64-linux" ];
-      forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
+      forAllSystems =
+        f:
+        nixpkgs.lib.genAttrs [ "x86_64-linux" "aarch64-linux" ] (
+          system: f nixpkgs.legacyPackages.${system}
+        );
+
+      treefmt =
+        pkgs:
+        pkgs.treefmt.withConfig {
+          runtimeInputs = [
+            pkgs.nixfmt
+            pkgs.shfmt
+            pkgs.shellcheck
+          ];
+          settings = {
+            tree-root-file = "flake.nix";
+            formatter = {
+              nixfmt = {
+                command = "nixfmt";
+                includes = [ "*.nix" ];
+              };
+              shfmt = {
+                command = "shfmt";
+                options = [
+                  "-w"
+                  "-i"
+                  "2"
+                  "-ci"
+                ];
+                includes = [ "*.sh" ];
+              };
+              shellcheck = {
+                command = "shellcheck";
+                includes = [ "*.sh" ];
+              };
+            };
+          };
+        };
     in
     {
-      # NixOS module for user-specific zsh dotfiles
-      # Pass self so module can reference dotfiles from Nix store automatically
-      nixosModules.default = import ./modules/zsh-dotfiles.nix { dotfilesSource = self; };
+      nixosModules.default = ./nix/module.nix;
 
-      # Formatter for nix fmt (available on all supported systems)
-      formatter = forAllSystems (system: nixpkgs.legacyPackages.${system}.nixpkgs-fmt);
+      formatter = forAllSystems treefmt;
+
+      checks = forAllSystems (pkgs: {
+        formatting = pkgs.runCommand "formatting" { nativeBuildInputs = [ (treefmt pkgs) ]; } ''
+          cp -r ${self} src && chmod -R u+w src && cd src
+          treefmt --ci
+          touch $out
+        '';
+
+        lint =
+          pkgs.runCommand "lint"
+            {
+              nativeBuildInputs = [
+                pkgs.zsh
+                pkgs.statix
+                pkgs.deadnix
+              ];
+            }
+            ''
+              cd ${self}
+              statix check .
+              deadnix --fail .
+              for file in zsh/zshrc zsh/*.zsh tests/*.zsh scripts/*.zsh; do
+                zsh -n "$file"
+              done
+              touch $out
+            '';
+
+        vm = import ./nix/test.nix {
+          inherit pkgs;
+          module = self.nixosModules.default;
+        };
+      });
     };
 }
