@@ -44,14 +44,16 @@ kill_matching() {
 }
 
 # Waits for the background fetch to finish. Right after the start returns, the fork may not have exec'd yet, and a
-# local fetch may finish between two polls, so give it two seconds to appear.
+# local fetch may finish between two polls, so give it two seconds to appear. setsid forks when it leads a process
+# group, so no process matches for a moment while its child execs: the fetch counts as done after three empty polls.
 wait_fetch() {
-  local appear=$(( EPOCHREALTIME + 2 )) deadline=$(( SECONDS + 30 ))
+  local appear=$(( EPOCHREALTIME + 2 )) deadline=$(( SECONDS + 30 )) gone=0
   while [[ -z $(matching "dotfiles-fetch*$tmp/") ]] && (( EPOCHREALTIME < appear )); do
     zselect -t 2
   done
-  while [[ -n $(matching "dotfiles-fetch*$tmp/") ]]; do
+  while (( gone < 3 )); do
     (( SECONDS < deadline )) || fail "the background fetch did not finish"
+    if [[ -n $(matching "dotfiles-fetch*$tmp/") ]]; then gone=0; else (( gone++ )); fi
     zselect -t 10
   done
 }
