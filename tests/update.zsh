@@ -9,7 +9,7 @@ zmodload zsh/zpty zsh/zselect zsh/datetime || exit 1
 clone=${1:?usage: tests/update.zsh CLONE UPSTREAM} upstream=${2:?usage: tests/update.zsh CLONE UPSTREAM}
 tmp=$(mktemp -d) || exit 1
 export XDG_CACHE_HOME=$tmp/cache
-unset DOTFILES_UPDATE_CHECK DOTFILES_UPDATE_INTERVAL
+unset DOTFILES_UPDATE_CHECK DOTFILES_UPDATE_INTERVAL GIT_SSH GIT_SSH_COMMAND
 state=$XDG_CACHE_HOME/dotfiles/update-check
 transcript=""
 
@@ -57,7 +57,7 @@ wait_fetch() {
 }
 
 branch=$(git -C $clone symbolic-ref -q --short HEAD) || fail "$clone is not on a branch"
-ln -sfn $clone/zsh/zshrc ~/.zshrc
+ln -sfn $clone/zsh/zshrc ~/.zshrc || fail "cannot link ~/.zshrc"
 upstream_git=(git -C $upstream -c user.name=test -c user.email=test@localhost)
 clone_git=(git -C $clone -c user.name=test -c user.email=test@localhost)
 
@@ -181,6 +181,17 @@ for remote reached in cred::upstream cred-reached ssh://example.invalid/repo.git
   [[ -e $tmp/$reached ]] || fail "the background fetch never reached $remote"
   [[ ! -e $tmp/askpass-ran ]] || fail "the background fetch to $remote ran an askpass program"
 done
+
+# A GIT_SSH wrapper is used, as git itself would.
+print -r -- "#!/bin/sh
+touch ${(q)tmp}/git-ssh-used
+exit 255" >$tmp/bin/git-ssh
+chmod +x $tmp/bin/git-ssh || fail "cannot create the GIT_SSH wrapper"
+set_origin ssh://example.invalid/repo.git
+rm -rf $XDG_CACHE_HOME $tmp/ssh-reached
+expect_empty "a start with GIT_SSH" "$(GIT_SSH=$tmp/bin/git-ssh PATH=$tmp/bin:$PATH DOTFILES_UPDATE_INTERVAL=0 start)"
+wait_fetch
+[[ -e $tmp/git-ssh-used && ! -e $tmp/ssh-reached ]] || fail "the background fetch ignored GIT_SSH"
 set_origin $upstream
 
 git -C $clone checkout -q --detach || fail "cannot detach HEAD"
@@ -195,7 +206,7 @@ expect_empty "a start without git" "$(PATH=$tmp/nogit DOTFILES_UPDATE_INTERVAL=0
 expect_in "git is not installed" "$(PATH=$tmp/nogit run 'dotfiles status')"
 
 if (( EUID )); then
-  mkdir -p $tmp/readonly && chmod 555 $tmp/readonly
+  mkdir -p $tmp/readonly && chmod 555 $tmp/readonly || fail "cannot create a read-only cache"
   expect_empty "a start with a read-only cache" "$(XDG_CACHE_HOME=$tmp/readonly DOTFILES_UPDATE_INTERVAL=0 start)"
   [[ -z $(matching "dotfiles-fetch*$tmp/") ]] || fail "a read-only cache started a fetch, which would repeat on every start"
 fi

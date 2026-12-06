@@ -37,10 +37,11 @@ typeset -g dotfiles_update_state=${XDG_CACHE_HOME:-$HOME/.cache}/dotfiles/update
   (( ${+commands[setsid]} )) && detach+=(setsid)
   (( ${+commands[timeout]} )) && detach+=(timeout 300)
   GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=true SSH_ASKPASS=true SSH_ASKPASS_REQUIRE=never $detach zsh -fc '
-    # GIT_SSH_COMMAND overrides core.sshCommand, so keep the configured command.
+    # Git prefers GIT_SSH_COMMAND, then core.sshCommand, then GIT_SSH, so a GIT_SSH wrapper is kept without
+    # BatchMode.
     ssh=${GIT_SSH_COMMAND:-$(git -C $1 config core.sshCommand)}
-    GIT_SSH_COMMAND="${ssh:-ssh} -o BatchMode=yes" \
-      git -C $1 -c credential.interactive=never -c core.askPass=true fetch -q
+    [[ -n $ssh || -z $GIT_SSH ]] && export GIT_SSH_COMMAND="${ssh:-ssh} -o BatchMode=yes"
+    git -C $1 -c credential.interactive=never fetch -q
     behind=$(git -C $1 rev-list --count "HEAD..@{upstream}") || behind=0
     print -r -- "$2 $behind" >|$3.$$ && mv -f $3.$$ $3
   ' dotfiles-fetch $dir $EPOCHSECONDS $state </dev/null >/dev/null 2>&1 &!

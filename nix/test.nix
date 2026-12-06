@@ -53,11 +53,15 @@ pkgs.testers.runNixOSTest {
           assert "loaded=111" in alice, alice
 
       with subtest("dotfiles defers to Nix and never fetches"):
-          # A clone on a branch, which the reminder would fetch without dotfiles_install=nix.
-          machine.succeed("su alice -c 'git init -q -b main ~/clone && mkdir ~/clone/zsh'")
+          # A clone on a branch with the real files, so only dotfiles_install=nix stops the reminder.
+          machine.succeed("su alice -c 'git init -q -b main ~/clone && cp -r ${../zsh} ~/clone/zsh && chmod -R u+w ~/clone/zsh'")
           machine.succeed("su alice -c 'echo dotfiles_zsh_dir=~/clone/zsh >> ~/.zshrc.local'")
           out = machine.succeed("su -l alice -c 'DOTFILES_UPDATE_INTERVAL=0 zsh -i -c \"dotfiles status; dotfiles update\"' 2>&1")
           assert out.count("Nix manages these dotfiles") == 2, out
+          assert "no such file" not in out and "zshrc" not in out and "error" not in out.lower(), out
           machine.fail("test -e /home/alice/.cache/dotfiles/update-check")
+          machine.succeed("su alice -c 'echo dotfiles_install= >> ~/.zshrc.local'")
+          machine.succeed("su -l alice -c 'DOTFILES_UPDATE_INTERVAL=0 zsh -i -c exit'")
+          machine.succeed("test -e /home/alice/.cache/dotfiles/update-check")
     '';
 }

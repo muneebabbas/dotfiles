@@ -24,6 +24,7 @@ main() {
   # CI checks out a shallow clone.
   git -C "$bare_repo" config receive.shallowUpdate true
   git -C "$root" push -q "$bare_repo" HEAD:refs/heads/test
+  git -C "$bare_repo" symbolic-ref HEAD refs/heads/test
   # Branch old has the old layout. HIDDEN_REF is a commit that only a non-branch, non-tag ref reaches.
   local git=(git -C "$bare_repo" -c user.name=test -c user.email=test@localhost) hidden
   "${git[@]}" branch old "$("${git[@]}" commit-tree "$("${git[@]}" mktree </dev/null)" -m old)"
