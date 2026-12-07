@@ -3,13 +3,15 @@
 # abbreviates the parent folders and shortens the branch. PROMPT_VARIANT=full or narrow picks one.
 # TRUNCATE_PROMPT=1 shortens the path, SHOW_CMD_TIME=0 and SHOW_CLOCK=0 hide right-side parts,
 # CMD_TIME_THRESHOLD sets the shortest duration shown, in seconds.
+# Helpers return through REPLY or reply instead of printing, because each $(...) forks a subshell.
 
 setopt PROMPT_SUBST
 zmodload zsh/datetime
 autoload -Uz add-zsh-hook add-zle-hook-widget
 
-# Prints branch|dirty|remote from one git call, or nothing outside a work tree.
+# Sets reply to (branch dirty remote) from one git call, or to () outside a work tree.
 __git_prompt_info() {
+  reply=()
   local output
   output=$(GIT_OPTIONAL_LOCKS=0 git status --porcelain=v2 --branch 2>/dev/null) || return
 
@@ -36,34 +38,29 @@ __git_prompt_info() {
   local remote=""
   (( ahead > 0 )) && remote+="⇡"
   (( behind > 0 )) && remote+="⇣"
-  print -r -- "${branch}|${dirty}|${remote}"
+  reply=("$branch" "$dirty" "$remote")
 }
 
 # PWD with the home directory as ~. A plain prefix match would turn /home/user2 into ~2.
 __home_path() {
   if [[ $PWD == "$HOME" || $PWD == "$HOME"/* ]]; then
-    print -r -- "~${PWD#"$HOME"}"
+    REPLY="~${PWD#"$HOME"}"
   else
-    print -r -- $PWD
+    REPLY=$PWD
   fi
 }
 
 __truncate_path() {
-  local dir=$(__home_path)
-  if [[ ${TRUNCATE_PROMPT:-0} != 1 ]]; then
-    print -r -- $dir
-    return
-  fi
+  __home_path
+  [[ ${TRUNCATE_PROMPT:-0} != 1 ]] && return
 
-  local -a parts=("${(@s:/:)dir}")
+  local -a parts=("${(@s:/:)REPLY}")
   if (( ${#parts} > 3 )); then
     if [[ ${parts[1]} == "~" ]]; then
-      print -r -- "~/…/${parts[-2]}/${parts[-1]}"
+      REPLY="~/…/${parts[-2]}/${parts[-1]}"
     else
-      print -r -- "/…/${parts[-2]}/${parts[-1]}"
+      REPLY="/…/${parts[-2]}/${parts[-1]}"
     fi
-  else
-    print -r -- $dir
   fi
 }
 
@@ -90,7 +87,9 @@ __build_rprompt() {
       local -i whole=$elapsed
       parts+=("${gray}$(( whole / 60 ))m$(( whole % 60 ))s${reset}")
     else
-      parts+=("${gray}$(printf '%.1f' $elapsed)s${reset}")
+      local seconds
+      printf -v seconds '%.1f' $elapsed
+      parts+=("${gray}${seconds}s${reset}")
     fi
   fi
 
@@ -101,21 +100,18 @@ __build_rprompt() {
 
 __prompt_char() {
   if (( $1 == 0 )); then
-    print -r -- '%F{green}❯%f%b'
+    REPLY='%F{green}❯%f%b'
   else
-    print -r -- '%F{red}❯%f%b'
+    REPLY='%F{red}❯%f%b'
   fi
 }
 
 # Shortens each parent folder to its first letter, keeping a leading dot, and keeps the current folder whole.
 # More than four parents collapse to a count, as in ~/…5/dir.
 __narrow_path() {
-  local dir=$(__home_path)
-  local -a parts=("${(@s:/:)dir}")
-  if (( ${#parts} <= 2 )); then
-    print -r -- $dir
-    return
-  fi
+  __home_path
+  local -a parts=("${(@s:/:)REPLY}")
+  (( ${#parts} <= 2 )) && return
 
   local -a parents=("${(@)parts[2,-2]}")
   local short="" part
@@ -130,40 +126,41 @@ __narrow_path() {
       fi
     done
   fi
-  print -r -- "${parts[1]}${short}/${parts[-1]}"
+  REPLY="${parts[1]}${short}/${parts[-1]}"
 }
 
 # Cuts the middle out of $1 so it is at most $2 characters. Branch names tend to differ at the end.
 __shorten_middle() {
   local text=$1 max=$2
-  if (( ${#text} <= max )); then
-    print -r -- $text
-    return
-  fi
+  REPLY=$text
+  (( ${#text} <= max )) && return
   local -i head=$(( (max - 1) / 2 ))
   local -i tail=$(( max - 1 - head ))
-  print -r -- "${text[1,head]}…${text[-tail,-1]}"
+  REPLY="${text[1,head]}…${text[-tail,-1]}"
 }
 
 # Collects the slow parts once per prompt. __render_prompt builds PROMPT from them, also on a resize.
 __build_prompt() {
   __prompt_last_status=$?
-  __prompt_git_branch="" __prompt_git_dirty="" __prompt_git_remote=""
-  local git_data=$(__git_prompt_info)
-  [[ -n $git_data ]] && IFS='|' read -r __prompt_git_branch __prompt_git_dirty __prompt_git_remote <<<"$git_data"
+  local -a reply
+  __git_prompt_info
+  __prompt_git_branch=${reply[1]} __prompt_git_dirty=${reply[2]} __prompt_git_remote=${reply[3]}
   __render_prompt
 }
 
 __render_prompt() {
   local reset='%f%b' cyan='%F{cyan}' blue='%F{blue}' green='%F{green}' yellow='%F{yellow}' gray='%F{240}'
   local branch=$__prompt_git_branch dirty=$__prompt_git_dirty remote=$__prompt_git_remote
-  local dir user_host=${(%):-%n@%m}
+  local REPLY dir user_host=${(%):-%n@%m}
 
   # The git part after the branch name: the dirty mark and, if any, a space and the remote arrows.
   local -i git_tail=$(( ${#dirty} + ${#remote} + (${#remote} > 0) ))
 
   local variant=${PROMPT_VARIANT:-auto}
-  [[ $variant == narrow ]] || dir=$(__truncate_path)
+  if [[ $variant != narrow ]]; then
+    __truncate_path
+    dir=$REPLY
+  fi
   if [[ $variant != (full|narrow) ]]; then
     # A terminal that reports no width gets the full prompt. Filling the last column would wrap the line.
     local -i full_width=$(( 3 + ${#user_host} + 4 + ${#dir} ))
@@ -177,13 +174,15 @@ __render_prompt() {
 
   local who='%n@%m' sep_in=" ${gray}in${reset} " sep_on=" ${gray}on${reset} "
   if [[ $variant == narrow ]]; then
-    who='%m' dir=$(__narrow_path) sep_in=" " sep_on=" "
+    __narrow_path
+    who='%m' dir=$REPLY sep_in=" " sep_on=" "
     # Without a known width the branch stays whole.
     if [[ -n $branch ]] && (( ${COLUMNS:-0} > 0 )); then
       local host=${(%):-%m}
       local -i room=$(( ${COLUMNS:-0} - 1 - (3 + ${#host} + 1 + ${#dir} + 1 + git_tail) ))
       (( room < 12 )) && room=12
-      branch=$(__shorten_middle "$branch" $room)
+      __shorten_middle "$branch" $room
+      branch=$REPLY
     fi
   fi
 
@@ -199,13 +198,16 @@ __render_prompt() {
     [[ -n $remote ]] && git_info+=" ${cyan}${remote}${reset}"
   fi
 
+  __prompt_char $__prompt_last_status
   PROMPT="
 ${gray}╭─${reset} ${cyan}${who}${reset}${sep_in}${blue}"'${__prompt_dir}'"${reset}${git_info}
-${gray}╰─${reset}$(__prompt_char $__prompt_last_status) "
+${gray}╰─${reset}${REPLY} "
 }
 
 __prompt_line_finish() {
-  PROMPT="$(__prompt_char ${__prompt_last_status:-0}) "
+  local REPLY
+  __prompt_char ${__prompt_last_status:-0}
+  PROMPT="${REPLY} "
   RPROMPT=""
   zle reset-prompt
 }
