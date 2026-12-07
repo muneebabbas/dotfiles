@@ -39,8 +39,17 @@ __git_prompt_info() {
   print -r -- "${branch}|${dirty}|${remote}"
 }
 
+# PWD with the home directory as ~. A plain prefix match would turn /home/user2 into ~2.
+__home_path() {
+  if [[ $PWD == "$HOME" || $PWD == "$HOME"/* ]]; then
+    print -r -- "~${PWD#"$HOME"}"
+  else
+    print -r -- $PWD
+  fi
+}
+
 __truncate_path() {
-  local dir=${PWD/#$HOME/\~}
+  local dir=$(__home_path)
   if [[ ${TRUNCATE_PROMPT:-0} != 1 ]]; then
     print -r -- $dir
     return
@@ -101,7 +110,7 @@ __prompt_char() {
 # Shortens each parent folder to its first letter, keeping a leading dot, and keeps the current folder whole.
 # More than four parents collapse to a count, as in ~/…5/dir.
 __narrow_path() {
-  local dir=${PWD/#$HOME/\~}
+  local dir=$(__home_path)
   local -a parts=("${(@s:/:)dir}")
   if (( ${#parts} <= 2 )); then
     print -r -- $dir
@@ -148,12 +157,13 @@ __build_prompt() {
 __render_prompt() {
   local reset='%f%b' cyan='%F{cyan}' blue='%F{blue}' green='%F{green}' yellow='%F{yellow}' gray='%F{240}'
   local branch=$__prompt_git_branch dirty=$__prompt_git_dirty remote=$__prompt_git_remote
-  local dir=$(__truncate_path) user_host=${(%):-%n@%m}
+  local dir user_host=${(%):-%n@%m}
 
   # The git part after the branch name: the dirty mark and, if any, a space and the remote arrows.
   local -i git_tail=$(( ${#dirty} + ${#remote} + (${#remote} > 0) ))
 
   local variant=${PROMPT_VARIANT:-auto}
+  [[ $variant == narrow ]] || dir=$(__truncate_path)
   if [[ $variant != (full|narrow) ]]; then
     # A terminal that reports no width gets the full prompt. Filling the last column would wrap the line.
     local -i full_width=$(( 3 + ${#user_host} + 4 + ${#dir} ))
@@ -168,7 +178,8 @@ __render_prompt() {
   local who='%n@%m' sep_in=" ${gray}in${reset} " sep_on=" ${gray}on${reset} "
   if [[ $variant == narrow ]]; then
     who='%m' dir=$(__narrow_path) sep_in=" " sep_on=" "
-    if [[ -n $branch ]]; then
+    # Without a known width the branch stays whole.
+    if [[ -n $branch ]] && (( ${COLUMNS:-0} > 0 )); then
       local host=${(%):-%m}
       local -i room=$(( ${COLUMNS:-0} - 1 - (3 + ${#host} + 1 + ${#dir} + 1 + git_tail) ))
       (( room < 12 )) && room=12

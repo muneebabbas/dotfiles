@@ -27,12 +27,12 @@ read_chunk() {
   return 0
 }
 
-# Reads output until it matches the pattern, or fails after $2 seconds.
+# Reads output until the transcript from offset $3 on matches the pattern, or fails after $2 seconds.
 expect() {
   local deadline=$(( SECONDS + ${2:-60} ))
   while (( SECONDS < deadline )); do
     if read_chunk; then
-      [[ $transcript == $~1 ]] && return 0
+      [[ ${transcript[${3:-1},-1]} == $~1 ]] && return 0
     else
       zselect -t 10
     fi
@@ -99,22 +99,39 @@ zpty -w shell "cd ${(q)inject}/repo"
 zpty -w shell 'print -r -- INJ$((40 + 4))'
 expect '*INJ44*'
 
-# The full prompt fits 120 columns. At 50 the narrow one drops the user and the joining words,
+# The full prompt fits 120 columns. In a narrow terminal the prompt drops the user and the joining words,
 # abbreviates the parent folders and cuts the middle out of the branch so the line fits.
+# The width leaves the same room for the branch whatever the host name.
+narrow_cols=$(( 40 + ${#${(%):-%m}} ))
 zpty -w shell "cd ${(q)tmp}/n/project"
 prompt_line wide
 [[ $line == *@*' in '*/n/project' on revert-70-claude/bws-secrets-68-and-more' ]] || fail "wide prompt: $line"
-zpty -w shell 'stty cols 50'
+
+# Resizing the terminal under an idle prompt redraws it, as rotating a phone does.
+zpty -w shell 'print -r -- "TTY$((40 + 6)):$TTY:"'
+expect '*TTY46:*:*'
+tty=${${transcript##*TTY46:}%%:*}
+drain 50
+mark=$(( ${#transcript} + 1 ))
+stty -F $tty cols $narrow_cols || fail "cannot resize $tty"
+expect '*/project*revert*…*-and-more*' 10 $mark
+
 prompt_line narrow
 [[ $line == '╭─ '* && $line != *(@|' in '|' on ')* && $line == *'/project revert'*…*'-and-more' ]] ||
   fail "narrow prompt: $line"
 # A C locale counts bytes, so count each of these characters as the one column it takes.
 columns=${${${line//╭/.}//─/.}//…/.}
-(( ${#columns} < 50 )) || fail "the narrow prompt is ${#columns} columns: $line"
+(( ${#columns} < narrow_cols )) || fail "the narrow prompt is ${#columns} of $narrow_cols columns: $line"
+
 zpty -w shell 'PROMPT_VARIANT=full'
-prompt_line forced
+prompt_line forced-full
 [[ $line == *' in '*' on revert-70-claude/bws-secrets-68-and-more' ]] || fail "PROMPT_VARIANT=full: $line"
-zpty -w shell 'unset PROMPT_VARIANT'
+zpty -w shell 'stty cols 120; PROMPT_VARIANT=narrow'
+prompt_line forced-narrow
+[[ $line != *' in '* && $line == *'/project revert-70-claude/bws-secrets-68-and-more' ]] ||
+  fail "PROMPT_VARIANT=narrow: $line"
+zpty -w shell "unset PROMPT_VARIANT; stty cols $narrow_cols"
+
 # The narrow prompt shortens a crafted name but must not run it either.
 zpty -w shell "cd ${(q)inject}/repo"
 prompt_line crafted
