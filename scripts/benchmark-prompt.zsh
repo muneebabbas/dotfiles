@@ -1,5 +1,7 @@
 #!/usr/bin/env zsh
-# Times the prompt functions outside a repository, in a clean one and in a dirty one, then an interactive start.
+# Times the prompt functions outside a repository, in a clean one and in a dirty one, then the narrow prompt
+# in a terminal too small for the full one, then an interactive start.
+# __render_prompt alone is what a terminal resize costs.
 # Usage: scripts/benchmark-prompt.zsh [samples]
 
 zmodload zsh/datetime zsh/mathfunc
@@ -31,15 +33,20 @@ scenario() {
   print -r -- "== $1"
   measure __git_prompt_info
   measure __build_prompt
+  measure __render_prompt
   measure __build_rprompt
 }
 
 tmp=$(mktemp -d) || exit 1
 trap 'rm -rf $tmp' EXIT
 
+# Wide enough for the full prompt in every scenario but the narrow one.
+COLUMNS=500
 cd $tmp && scenario "outside a repository"
 git init -q $tmp/repo && cd $tmp/repo && scenario "clean repository"
 print new >untracked && scenario "dirty repository"
+git init -q -b revert-70-claude/bws-secrets-68 $tmp/a/b/narrow && cd $tmp/a/b/narrow
+COLUMNS=50 scenario "narrow prompt, 50 columns"
 
 print -r -- "== interactive start with the current ~/.zshrc"
 start_shell() { zsh -i -c exit </dev/null }
