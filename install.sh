@@ -185,13 +185,18 @@ install_packages() {
       run "${SUDO[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "${missing[@]}"
       ;;
     # Arch supports no partial upgrades, so installing syncs and upgrades the system.
+    # Omarchy upgrades only through omarchy-update, so its helper installs without upgrading.
     pacman)
-      if [[ $ASSUME_YES == 1 || $DRY_RUN == 1 ]]; then
-        info "pacman -Syu also upgrades the whole system"
-      elif ! confirm "pacman -Syu also upgrades the whole system. Continue?"; then
-        die "not upgrading the system. Install ${missing[*]} yourself, then rerun with --no-packages."
+      if [[ $OS_ID == omarchy ]] && command -v omarchy-pkg-add >/dev/null 2>&1; then
+        run omarchy-pkg-add "${missing[@]}" || die "omarchy-pkg-add failed. Run omarchy-update, then rerun."
+      else
+        if [[ $ASSUME_YES == 1 || $DRY_RUN == 1 ]]; then
+          info "pacman -Syu also upgrades the whole system"
+        elif ! confirm "pacman -Syu also upgrades the whole system. Continue?"; then
+          die "not upgrading the system. Install ${missing[*]} yourself, then rerun with --no-packages."
+        fi
+        run "${SUDO[@]}" pacman -Syu --needed --noconfirm "${missing[@]}"
       fi
-      run "${SUDO[@]}" pacman -Syu --needed --noconfirm "${missing[@]}"
       ;;
     apk) run "${SUDO[@]}" apk add "${missing[@]}" ;;
   esac

@@ -53,6 +53,7 @@ sudo pacman -Syu --needed zsh git fzf zoxide fd zsh-autosuggestions zsh-syntax-h
 
 Arch supports no partial upgrades, so when packages are missing the installer upgrades the whole system.
 It asks first, unless you pass `--yes`.
+On Omarchy it installs with `omarchy-pkg-add` instead, which upgrades nothing; run `omarchy-update` for upgrades.
 
 ### Alpine
 
