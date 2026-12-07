@@ -1,4 +1,6 @@
 # Two-line git-aware prompt. Earlier prompts collapse to ❯ once their command runs.
+# When the first line does not fit the terminal, a narrow variant drops the user and the joining words,
+# abbreviates the parent folders and shortens the branch. PROMPT_VARIANT=full or narrow picks one.
 # TRUNCATE_PROMPT=1 shortens the path, SHOW_CMD_TIME=0 and SHOW_CLOCK=0 hide right-side parts,
 # CMD_TIME_THRESHOLD sets the shortest duration shown, in seconds.
 
@@ -37,8 +39,17 @@ __git_prompt_info() {
   print -r -- "${branch}|${dirty}|${remote}"
 }
 
+# PWD with the home directory as ~. A plain prefix match would turn /home/user2 into ~2.
+__home_path() {
+  if [[ $PWD == "$HOME" || $PWD == "$HOME"/* ]]; then
+    print -r -- "~${PWD#"$HOME"}"
+  else
+    print -r -- $PWD
+  fi
+}
+
 __truncate_path() {
-  local dir=${PWD/#$HOME/\~}
+  local dir=$(__home_path)
   if [[ ${TRUNCATE_PROMPT:-0} != 1 ]]; then
     print -r -- $dir
     return
@@ -96,35 +107,117 @@ __prompt_char() {
   fi
 }
 
+# Shortens each parent folder to its first letter, keeping a leading dot, and keeps the current folder whole.
+# More than four parents collapse to a count, as in ~/…5/dir.
+__narrow_path() {
+  local dir=$(__home_path)
+  local -a parts=("${(@s:/:)dir}")
+  if (( ${#parts} <= 2 )); then
+    print -r -- $dir
+    return
+  fi
+
+  local -a parents=("${(@)parts[2,-2]}")
+  local short="" part
+  if (( ${#parents} > 4 )); then
+    short="/…${#parents}"
+  else
+    for part in "${parents[@]}"; do
+      if [[ $part == .* ]]; then
+        short+="/${part[1,2]}"
+      else
+        short+="/${part[1]}"
+      fi
+    done
+  fi
+  print -r -- "${parts[1]}${short}/${parts[-1]}"
+}
+
+# Cuts the middle out of $1 so it is at most $2 characters. Branch names tend to differ at the end.
+__shorten_middle() {
+  local text=$1 max=$2
+  if (( ${#text} <= max )); then
+    print -r -- $text
+    return
+  fi
+  local -i head=$(( (max - 1) / 2 ))
+  local -i tail=$(( max - 1 - head ))
+  print -r -- "${text[1,head]}…${text[-tail,-1]}"
+}
+
+# Collects the slow parts once per prompt. __render_prompt builds PROMPT from them, also on a resize.
 __build_prompt() {
-  local exit_code=$?
+  __prompt_last_status=$?
+  __prompt_git_branch="" __prompt_git_dirty="" __prompt_git_remote=""
+  local git_data=$(__git_prompt_info)
+  [[ -n $git_data ]] && IFS='|' read -r __prompt_git_branch __prompt_git_dirty __prompt_git_remote <<<"$git_data"
+  __render_prompt
+}
+
+__render_prompt() {
   local reset='%f%b' cyan='%F{cyan}' blue='%F{blue}' green='%F{green}' yellow='%F{yellow}' gray='%F{240}'
+  local branch=$__prompt_git_branch dirty=$__prompt_git_dirty remote=$__prompt_git_remote
+  local dir user_host=${(%):-%n@%m}
+
+  # The git part after the branch name: the dirty mark and, if any, a space and the remote arrows.
+  local -i git_tail=$(( ${#dirty} + ${#remote} + (${#remote} > 0) ))
+
+  local variant=${PROMPT_VARIANT:-auto}
+  [[ $variant == narrow ]] || dir=$(__truncate_path)
+  if [[ $variant != (full|narrow) ]]; then
+    # A terminal that reports no width gets the full prompt. Filling the last column would wrap the line.
+    local -i full_width=$(( 3 + ${#user_host} + 4 + ${#dir} ))
+    [[ -n $branch ]] && full_width+=$(( 4 + ${#branch} + git_tail ))
+    if (( ${COLUMNS:-0} > 0 && full_width >= COLUMNS )); then
+      variant=narrow
+    else
+      variant=full
+    fi
+  fi
+
+  local who='%n@%m' sep_in=" ${gray}in${reset} " sep_on=" ${gray}on${reset} "
+  if [[ $variant == narrow ]]; then
+    who='%m' dir=$(__narrow_path) sep_in=" " sep_on=" "
+    # Without a known width the branch stays whole.
+    if [[ -n $branch ]] && (( ${COLUMNS:-0} > 0 )); then
+      local host=${(%):-%m}
+      local -i room=$(( ${COLUMNS:-0} - 1 - (3 + ${#host} + 1 + ${#dir} + 1 + git_tail) ))
+      (( room < 12 )) && room=12
+      branch=$(__shorten_middle "$branch" $room)
+    fi
+  fi
 
   # PROMPT names these variables instead of embedding them, so PROMPT_SUBST never evaluates a crafted
   # directory or branch name. Doubling % keeps prompt escapes in them literal.
-  typeset -g __prompt_dir=${$(__truncate_path)//\%/%%} __prompt_branch=""
+  typeset -g __prompt_dir=${dir//\%/%%} __prompt_branch=${branch//\%/%%}
 
-  local git_info="" git_data=$(__git_prompt_info)
-  if [[ -n $git_data ]]; then
-    local branch dirty remote
-    IFS='|' read -r branch dirty remote <<<"$git_data"
-    __prompt_branch=${branch//\%/%%}
+  local git_info=""
+  if [[ -n $branch ]]; then
     local color=$green
     [[ -n $dirty ]] && color=$yellow
-    git_info=" ${gray}on${reset} ${color}"'${__prompt_branch}'"${dirty}${reset}"
+    git_info="${sep_on}${color}"'${__prompt_branch}'"${dirty}${reset}"
     [[ -n $remote ]] && git_info+=" ${cyan}${remote}${reset}"
   fi
 
-  __prompt_last_status=$exit_code
   PROMPT="
-${gray}╭─${reset} ${cyan}%n@%m${reset} ${gray}in${reset} ${blue}"'${__prompt_dir}'"${reset}${git_info}
-${gray}╰─${reset}$(__prompt_char $exit_code) "
+${gray}╭─${reset} ${cyan}${who}${reset}${sep_in}${blue}"'${__prompt_dir}'"${reset}${git_info}
+${gray}╰─${reset}$(__prompt_char $__prompt_last_status) "
 }
 
 __prompt_line_finish() {
   PROMPT="$(__prompt_char ${__prompt_last_status:-0}) "
   RPROMPT=""
   zle reset-prompt
+}
+
+# Redraws the prompt being edited for the new width, from the parts __build_prompt collected.
+# A non-zero return would interrupt the shell.
+TRAPWINCH() {
+  if zle; then
+    __render_prompt
+    zle reset-prompt
+  fi
+  return 0
 }
 
 add-zle-hook-widget zle-line-finish __prompt_line_finish
