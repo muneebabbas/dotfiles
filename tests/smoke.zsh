@@ -5,6 +5,7 @@
 zmodload zsh/zpty zsh/zselect zsh/datetime || exit 1
 
 probe=${0:A:h}/probe.zsh
+prompt_probe=${0:A:h}/prompt-line.zsh
 transcript=""
 tmp=$(mktemp -d) || exit 1
 
@@ -48,6 +49,15 @@ drain() {
 }
 
 mkdir $tmp/tab && touch $tmp/tab/smoke-tab-{alpha,beta}
+# Prints the first line of the current prompt, tagged $1, and stores it in $line.
+prompt_line() {
+  zpty -w shell "prompt_tag=$1 source ${(q)prompt_probe}"
+  expect "*PL45-$1:*:END45*"
+  line=${${transcript##*PL45-$1:}%%:END45*}
+}
+
+mkdir -p $tmp/n/project && git -C $tmp/n/project init -q -b revert-70-claude/bws-secrets-68-and-more ||
+  fail "cannot create the narrow prompt repository"
 # PROMPT_SUBST must not run commands from a directory or branch name.
 inject=$tmp/'$(touch dir-pwned)'
 mkdir $inject && git -C $inject init -q -b '$(touch${IFS}branch-pwned)' repo || fail "cannot create the test repository"
@@ -88,6 +98,25 @@ fi
 zpty -w shell "cd ${(q)inject}/repo"
 zpty -w shell 'print -r -- INJ$((40 + 4))'
 expect '*INJ44*'
+
+# The full prompt fits 120 columns. At 50 the narrow one drops the user and the joining words,
+# abbreviates the parent folders and cuts the middle out of the branch so the line fits.
+zpty -w shell "cd ${(q)tmp}/n/project"
+prompt_line wide
+[[ $line == *@*' in '*/n/project' on revert-70-claude/bws-secrets-68-and-more' ]] || fail "wide prompt: $line"
+zpty -w shell 'stty cols 50'
+prompt_line narrow
+[[ $line == '╭─ '* && $line != *(@|' in '|' on ')* && $line == *'/project revert'*…*'-and-more' ]] ||
+  fail "narrow prompt: $line"
+(( ${#line} < 50 )) || fail "the narrow prompt is ${#line} columns: $line"
+zpty -w shell 'PROMPT_VARIANT=full'
+prompt_line forced
+[[ $line == *' in '*' on revert-70-claude/bws-secrets-68-and-more' ]] || fail "PROMPT_VARIANT=full: $line"
+zpty -w shell 'unset PROMPT_VARIANT'
+# The narrow prompt shortens a crafted name but must not run it either.
+zpty -w shell "cd ${(q)inject}/repo"
+prompt_line crafted
+[[ $line == *'repo $(t'* ]] || fail "narrow prompt in the crafted repository: $line"
 
 zpty -w shell 'exit'
 expect '*' 1

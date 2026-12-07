@@ -3,6 +3,7 @@
 One zsh setup for Debian, Ubuntu, Arch, Alpine and NixOS.
 
 - Two-line git-aware prompt. Earlier prompts collapse to `❯`.
+- A narrow variant for small screens, used when the full first line does not fit.
 - Command duration and clock on the right.
 - Shared history, aliases, emacs key bindings.
 - fzf, zoxide, fzf-tab, zsh-autosuggestions and zsh-syntax-highlighting. A missing tool is skipped.
@@ -119,7 +120,8 @@ There `dotfiles status` and `dotfiles update` only say so, and shells never fetc
 
 | Variable | Default | Effect |
 | --- | --- | --- |
-| `TRUNCATE_PROMPT` | `0` | `1` shortens the path to `~/…/parent/dir`. |
+| `PROMPT_VARIANT` | `auto` | `full` or `narrow` picks a prompt. `auto` uses the narrow one when the full one does not fit. The narrow one drops the user and the words `in` and `on`, shortens parent folders to `~/p/dir`, and cuts the middle out of a long branch name. |
+| `TRUNCATE_PROMPT` | `0` | `1` shortens the path to `~/…/parent/dir` in the full prompt. |
 | `SHOW_CMD_TIME` | `1` | `0` hides the command duration. |
 | `CMD_TIME_THRESHOLD` | `1` | Shortest duration shown, in seconds. |
 | `SHOW_CLOCK` | `1` | `0` hides the clock. |
