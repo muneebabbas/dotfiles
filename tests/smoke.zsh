@@ -108,7 +108,9 @@ zpty -w shell 'stty cols 50'
 prompt_line narrow
 [[ $line == '╭─ '* && $line != *(@|' in '|' on ')* && $line == *'/project revert'*…*'-and-more' ]] ||
   fail "narrow prompt: $line"
-(( ${#line} < 50 )) || fail "the narrow prompt is ${#line} columns: $line"
+# A C locale counts bytes, so count each of these characters as the one column it takes.
+columns=${${${line//╭/.}//─/.}//…/.}
+(( ${#columns} < 50 )) || fail "the narrow prompt is ${#columns} columns: $line"
 zpty -w shell 'PROMPT_VARIANT=full'
 prompt_line forced
 [[ $line == *' in '*' on revert-70-claude/bws-secrets-68-and-more' ]] || fail "PROMPT_VARIANT=full: $line"
